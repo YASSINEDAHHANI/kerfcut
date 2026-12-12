@@ -1,0 +1,54 @@
+# Copy to ./kerf.toml (this project) or ~/.config/kerf/config.toml (all projects).
+# API keys never go here: set OPENAI_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY,
+# OPENROUTER_API_KEY or KERF_API_KEY in your environment.
+
+[asr]
+# whisper-cpp | faster-whisper | openai | groq | openai-compatible
+provider = "whisper-cpp"
+model = "turbo"            # an alias from [asr.models], a GGML path (whisper-cpp), or a model name (APIs)
+language = "auto"          # en, fr, ar, es, ...
+prompt = ""                # spelling hints: brand names, product terms
+# mode = "auto"            # phrase (one clip per phrase, local default) | chunk (packed, API default)
+# whisper_cpp_binary = "C:/tools/whisper.cpp/whisper-cli.exe"
+# base_url = "http://localhost:8000/v1"   # openai-compatible servers
+
+[asr.models]               # --model <alias>
+turbo = "models/ggml-large-v3-turbo-q5_0.bin"
+# darija = "models/ggml-medium-darija-q5_0.bin"   # a dialect fine-tune: --model darija --language ar
+
+[llm]
+# none (rules only, free) | ollama | lmstudio | openai | groq | openrouter | openai-compatible | anthropic | gemini
+provider = "none"
+model = ""        # e.g. "qwen3:8b" (ollama), "claude-opus-5-5" (anthropic, the default), "claude-haiku-5-5" (cheaper)
+# effort = "low"  # anthropic only
+
+[cut]
+threshold_db = -32.0   # raised automatically in noisy rooms
+min_gap = 0.30
+pre_pad = 0.07
+post_pad = 0.10
+merge_gap = 0.40       # pauses up to this are kept as they are
+fps = 30
+# cue_words = ["cut", "again", ...]   # replaces the built-in list
+
+[captions]
+style = "glow"         # glow | elegant | punchy | karaoke | box | clean | minimal | one of your [styles.NAME]
+# width = 0            # 0 = the video's own size
+# height = 0
+# fonts_dir = "assets/fonts"   # an extra folder of your own fonts
+
+# Any option from `kerf styles` can also be set here, on top of the style:
+# font = "Poppins:800"          # any Google Fonts family, or a .ttf/.otf path
+# accent = "#ffd60a"            # or a gradient: "#7dd3fc,#0ea5e9,#0284c7"
+# position = "lower"            # top | middle | lower | bottom | 0-1
+# max_words = 4
+# max_chars = 24
+
+# Your own looks: --style brand, or style = "brand" above.
+[styles.brand]
+base = "glow"                   # start from a built-in look
+font = "Poppins:800"
+highlight_font = "Pacifico"
+accent = "#ff3366"
+uppercase = true
+shade = 0.4

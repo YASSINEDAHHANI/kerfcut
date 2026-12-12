@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kerfcut"
+version = "0.1.0"
+description = "Cut silences and bad takes, then caption the result - local or API models, any language."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "kerfcut contributors" }]
+keywords = ["video", "editing", "captions", "subtitles", "whisper", "silence-removal", "retakes", "ffmpeg"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: End Users/Desktop",
+  "Topic :: Multimedia :: Video :: Non-Linear Editor",
+  "Programming Language :: Python :: 3",
+]
+# numpy is the only hard dependency. API providers use stdlib HTTP, except Claude (official SDK, optional extra).
+dependencies = ["numpy>=1.24", "tomli>=2.0; python_version < '3.11'"]
+
+[project.urls]
+Homepage = "https://github.com/YASSINEDAHHANI/kerfcut"
+Issues = "https://github.com/YASSINEDAHHANI/kerfcut/issues"
+
+[project.optional-dependencies]
+faster-whisper = ["faster-whisper>=1.0"]
+anthropic = ["anthropic>=1.0"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+kerf = "kerfcut.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kerfcut"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

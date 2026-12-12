@@ -1,0 +1,69 @@
+# Architecture
+
+```
+src/kerfcut/
+├─ cli.py            commands, caching, wiring
+├─ config.py         defaults <- kerf.toml <- flags; model aliases; keys from env only
+├─ media.py          ffprobe / ffmpeg: extract audio, render the cut, burn subtitles, overlays, stills
+├─ audio.py          10 ms RMS envelope, speech islands, onset snapping, phrase clips, chunk packing
+├─ models.py         Word, Island, Decision, Segment
+├─ fonts.py          Google Fonts download, TTF metadata (family, weight, metrics, coverage), script fallback
+├─ agent_skills.py   copies skills/ into every coding agent's skills folder
+├─ skills/           kerf-captions, kerf-cutter (SKILL.md each)
+├─ asr/              speech-to-text providers -> list[Word] (seconds from the start of the wav)
+├─ llm/              take pickers -> text (asked for a small JSON keep list)
+├─ pipeline/
+│  ├─ transcribe.py  islands -> phrase clips (local) or chunks (APIs) -> words in source time
+│  ├─ takes.py       rules, optional LLM, manual overrides -> Decision per island
+│  └─ plan.py        decisions -> frame-snapped segments, words on the output timeline, phrase breaks, cut log
+├─ captions/
+│  ├─ style.py       presets, [styles.NAME], option validation, colours and gradients
+│  ├─ group.py       words -> captions (hard breaks, balanced split, glue) and each caption's keyword
+│  ├─ ass.py         the .ass writer: hero / inline / karaoke layouts for libass
+│  ├─ align.py       script spelling onto the spoken words
+│  └─ srt.py         .srt out, and an edited .srt back in
+└─ export/edl.py     CMX 3600 EDL
+```
+
+## Timelines
+
+- **Source**: seconds in the original file. Islands, words and segments' `start`/`end`.
+- **Output**: seconds in the cut. Segments' `out_start`/`out_end`, caption words.
+
+`plan.map_words` and `plan.phrase_breaks` are the only places that convert between them.
+
+## Captions
+
+- **Grouping**: hard breaks at every cut, every pause between phrases (the middle of the energy-measured
+  gap, which beats ASR word times), long pauses and sentence ends. Inside a stretch, a dynamic program picks
+  the fewest, most even captions; breaking inside a number or after a function word costs extra.
+- **Every event is pinned** with `\an` + `\pos`, so libass never pushes stacked layers apart (glow, gradient
+  slices and the lines around a hero keyword are separate events).
+- **Right-to-left**: libass lays out every override block as its own bidi paragraph; styles use
+  `Encoding -1` (direction from the first strong letter) and, in an RTL caption, words with no RTL letter
+  (numbers, Latin names) get an RLM.
+- **Nothing in a shared line changes size** over time: a growing word would move the others. Only the hero
+  keyword, alone in its event, pops.
+- **Boxes** use BorderStyle 4 (one box behind the event); BorderStyle 3 boxes every run and shows seams.
+- **Gradients** are painted as horizontal `\clip` bands over a transparent-fill layer.
+- **Sizes** are normalised per font from its OS/2 line box, so a 74 px Cairo looks as big as a 74 px Montserrat.
+
+## Caches
+
+- Transcript: `<out>/NAME.kerf/transcript.json`, keyed by the file and the speech settings; re-cutting with
+  `--keep/--drop` or re-captioning is free.
+- Cut: `kerf run` reuses `NAME_clean.mp4` when the segments match the last plan and the file is complete.
+
+## Adding a provider
+
+Speech-to-text: a class with `name` and `transcribe(wav, language, prompt) -> list[Word]` (optionally
+`transcribe_many` for batches), registered in `asr/__init__.py`.
+Take picker: a class with `name` and `complete(system, user) -> str`, registered in `llm/__init__.py`.
+Use `kerfcut.http` for REST APIs (no SDK dependency) unless the vendor's official SDK is the supported path.
+
+## Cost model
+
+- Rules mode: no model calls besides speech-to-text.
+- LLM mode: one request per video. Input is one line per phrase (`id | time | dB | text`), roughly
+  10-25 tokens each; output is a JSON keep list.
+- Speech-to-text runs on speech only (silence is never sent).

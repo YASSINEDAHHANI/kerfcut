@@ -1,0 +1,26 @@
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# kerf outputs and caches
+*.kerf/
+*_clean*.mp4
+*_captioned.mp4
+*_cuts.md
+*_cuts.edl
+
+# local media, models and config
+models/
+media/
+*.mp4
+*.mov
+*.wav
+*.bin
+kerf.toml
+.env
