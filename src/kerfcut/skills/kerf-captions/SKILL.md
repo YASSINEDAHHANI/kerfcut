@@ -96,6 +96,12 @@ Outputs: `NAME_captioned.mp4`, `NAME.ass`, `NAME.srt`, `NAME.words.json` (word t
   `kerf captions NAME.mp4 --srt NAME.srt --burn`.
 - Tell the user the style and flags you used, so they can ask for changes in their own words.
 
+## If the user would rather click
+
+`kerf ui VIDEO` opens a local editor in the browser: pick a look, tweak any option with a live preview on
+their own frame, fix caption words, and export. Suggest it when they want to try many looks themselves or fix
+words by hand; it uses the same config, styles and caches as the commands.
+
 ## Reusable looks
 
 A look the user wants again becomes a named style:

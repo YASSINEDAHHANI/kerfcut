@@ -42,6 +42,9 @@ Word timings on the clean timeline are in `<out>/NAME.kerf/plan.json` (`words`: 
 seconds). Phrase borders come from audio energy, so a phrase's first word start is its speech onset to
 within about 10 ms. Use them for every cut point below; never re-time by ear.
 
+For a hands-on review, `kerf ui VIDEO` lists every phrase with its keep/drop reason, plays the original while
+skipping dropped phrases, and renders with the user's ticks: offer it when they want to choose takes themselves.
+
 ## 2. Mode and target size
 
 Confirm the mode and size before cutting B-roll:

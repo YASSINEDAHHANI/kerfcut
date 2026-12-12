@@ -10,6 +10,7 @@ src/kerfcut/
 ├─ fonts.py          Google Fonts download, TTF metadata (family, weight, metrics, coverage), script fallback
 ├─ agent_skills.py   copies skills/ into every coding agent's skills folder
 ├─ skills/           kerf-captions, kerf-cutter (SKILL.md each)
+├─ ui/               `kerf ui`: stdlib HTTP server (server.py) + one self-contained page (index.html)
 ├─ asr/              speech-to-text providers -> list[Word] (seconds from the start of the wav)
 ├─ llm/              take pickers -> text (asked for a small JSON keep list)
 ├─ pipeline/
@@ -67,3 +68,17 @@ Use `kerfcut.http` for REST APIs (no SDK dependency) unless the vendor's officia
 - LLM mode: one request per video. Input is one line per phrase (`id | time | dB | text`), roughly
   10-25 tokens each; output is a JSON keep list.
 - Speech-to-text runs on speech only (silence is never sent).
+
+## The editor (`kerf ui`)
+
+- `ui/server.py` is `http.server` on 127.0.0.1. It reads kerf's own files (transcript.json, plan.json, the
+  .srt, the outputs) and runs every heavy step as a `kerf` subprocess (`clean --plan-only`, `clean`, `run`,
+  `captions --srt`, `preview`), so the page and the CLI make identical files and share caches. One job runs at
+  a time; its output streams to the page's log, and Stop kills the whole process tree (FFmpeg included).
+- Renders pass the cached transcript's exact speech settings, the page's keep/drop lists (`--llm none`: the
+  choices are final) and only the caption options that differ from the chosen look.
+- Safety: requests must carry Host 127.0.0.1/localhost (DNS rebinding) and a per-run random token that only
+  the served page holds (API header, media query). Only media, image and caption files are ever served.
+- `plan.json` keeps `rendered`: the segments of the last finished render. A `--plan-only` run (the page's
+  analysis) never makes an old render look current.
+

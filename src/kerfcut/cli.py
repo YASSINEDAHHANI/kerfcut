@@ -7,6 +7,7 @@
   kerf run VIDEO                     clean, then caption the clean cut (no second transcription)
   kerf preview VIDEO                 a still of the captions, or several styles side by side
   kerf styles [NAME]                 caption looks and every option
+  kerf ui [VIDEO]                    the editor in your browser: takes, caption look, text, export
   kerf fonts [add NAME | list]       caption fonts: any Google Fonts family, or your own files
   kerf skills [install | uninstall]  agent skills for Claude Code, Copilot, Gemini, Antigravity...
 """
@@ -239,15 +240,20 @@ def cmd_clean(args, cfg, then_caption: bool = False) -> int:
         return 2
     base = out_dir / f"{video.stem}_clean"
     words = plan.map_words(islands, segments)
-    old_segments = None
+    rendered = None  # the segments of the last render (a --plan-only run doesn't change them)
     if (work / "plan.json").is_file():
         try:
-            old_segments = json.loads((work / "plan.json").read_text(encoding="utf-8")).get("segments")
+            rendered = json.loads((work / "plan.json").read_text(encoding="utf-8")).get("rendered")
         except (OSError, ValueError):
             pass
-    (work / "plan.json").write_text(json.dumps({
-        "source": str(video), "segments": to_dict(segments), "decisions": to_dict(decisions),
-        "words": to_dict(words)}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def save_plan(rendered_segments):
+        (work / "plan.json").write_text(json.dumps({
+            "source": str(video), "segments": to_dict(segments), "decisions": to_dict(decisions),
+            "words": to_dict(words), "rendered": rendered_segments}, ensure_ascii=False, indent=1),
+            encoding="utf-8")
+
+    save_plan(rendered)
     Path(f"{base}_cuts.md").write_text(plan.cut_log(video.name, islands, decisions, segments, info["duration"]),
                                        encoding="utf-8")
     Path(f"{base}_cuts.edl").write_text(write_edl(segments, video, cfg["cut"]["fps"], video.stem), encoding="utf-8")
@@ -260,12 +266,15 @@ def cmd_clean(args, cfg, then_caption: bool = False) -> int:
     size = (info["width"], info["height"]) if info["has_video"] else None
     ext = ".mp4" if info["has_video"] else ".m4a"
     clean = base.with_name(base.name + ext)
-    if not args.fresh and old_segments == json.loads(json.dumps(to_dict(segments))) and _complete(clean, video, total):
+    now = json.loads(json.dumps(to_dict(segments)))
+    if not args.fresh and rendered == now and _complete(clean, video, total):
         log(f"same cut as last time: reusing {clean}")
     else:
         log("rendering the cut")
+        save_plan(None)  # a render that stops halfway must not count as done
         clean = media.render_cut(video, clean, segments, work, cfg["cut"]["fps"], size)
         log(f"wrote {clean}")
+    save_plan(now)
     if then_caption:
         cuts = [s.out_start for s in segments[1:]]  # a caption never spans a jump in the picture
         outs = captions_from_words(words, base, cfg, total, _frame_size(cfg, info),
@@ -519,6 +528,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("action", nargs="?", choices=["install", "add", "list"], default="install")
     sp.add_argument("name", nargs="?", help="font family (or a .ttf/.otf path) for `add`")
     sp.add_argument("--weight", type=int, help="weight for `add` (default 400)")
+    sp = sub.add_parser("ui", help="open the kerf editor in your browser (local, nothing is uploaded)")
+    sp.add_argument("video", nargs="?", help="a video to open right away")
+    sp.add_argument("-o", "--out", help="output folder (default: next to each video)")
+    sp.add_argument("--port", type=int, default=8765, help="local port (default 8765; the next free one if taken)")
+    sp.add_argument("--no-open", action="store_true", help="don't open the browser, just print the address")
     sp = sub.add_parser("skills", help="install kerfcut's agent skills for every project")
     sp.add_argument("action", nargs="?", choices=["install", "uninstall", "list"], default="install")
     sp.add_argument("--to", action="append", help="also install into this skills folder (repeatable)")
@@ -541,6 +555,9 @@ def main(argv: list[str] | None = None) -> int:
     }
     try:
         cfg = config.load(args.config, overrides)
+        if args.cmd == "ui":
+            from .ui import serve
+            return serve(cfg, args.config, args.video, args.out, args.port, open_browser=not args.no_open)
         if args.cmd in NO_VIDEO:
             return {"doctor": cmd_doctor, "fonts": cmd_fonts, "styles": cmd_styles, "skills": cmd_skills}[args.cmd](
                 args, cfg)

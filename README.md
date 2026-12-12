@@ -101,10 +101,27 @@ darija = "D:/models/ggml-medium-darija-q5_0.bin"   # a dialect fine-tune: --mode
 
 Keys are only read from environment variables, never stored in config files.
 
+## The editor: `kerf ui`
+
+Prefer clicking? `kerf ui interview.mp4` opens a local editor in your browser:
+
+- **Takes**: every phrase with why it was kept or dropped. Click to hear it, tick to keep or drop it, and
+  *Play as cut* plays the original while skipping what you dropped, so you hear the edit before rendering.
+- **Caption look**: pick a look, change any option (fonts, colours, sizes, position, animation...) and see it on
+  your own frame. *Save as my style* writes it to your config so `--style NAME` works on the command line too.
+- **Text**: fix any word in the finished captions and re-render; the timing stays.
+- **Export**: the cut, captions burned in, a transparent overlay for Premiere/Resolve/Final Cut, and the
+  .srt/.ass/.edl files.
+
+It runs on your computer (Python's built-in web server on 127.0.0.1, no extra install, nothing uploaded) and
+drives the same `kerf` commands, so it shares their caches: changing the look never transcribes again.
+`kerf ui` alone opens a file browser; `--port` and `--no-open` are there if you need them.
+
 ## Commands
 
 | command | does |
 |---|---|
+| `kerf ui [VIDEO]` | the editor in your browser: takes, caption look, text fixes, export |
 | `kerf doctor` | checks FFmpeg, providers, keys, fonts and agent skills |
 | `kerf transcribe VIDEO` | lists the speech phrases with their ids and words |
 | `kerf clean VIDEO` | cuts silences and bad takes (`--plan-only` to preview, `--keep/--drop` to fix) |
@@ -197,6 +214,7 @@ Alpha. Built around a real Darija + French shoot with ~15 retakes in 3 minutes; 
 - [ ] LLM-picked caption keywords; spoken numbers written as digits
 - [ ] MCP server
 - [x] Agent skills so coding agents can drive it
+- [x] A local editor in the browser (`kerf ui`)
 
 ## License
 

@@ -152,11 +152,12 @@ def parse_ids(spec: str | None) -> set[int]:
 
 
 def apply_overrides(decisions: list[Decision], keep: set[int], drop: set[int]) -> list[Decision]:
+    """Force phrases in or out. A forced choice that matches the automatic one keeps its reason."""
     out = []
     for d in decisions:
-        if d.island_id in keep:
+        if d.island_id in keep and not d.keep:
             d = Decision(d.island_id, True, "kept manually")
-        elif d.island_id in drop:
+        elif d.island_id in drop and d.island_id not in keep and d.keep:
             d = Decision(d.island_id, False, "dropped manually")
         out.append(d)
     return out
