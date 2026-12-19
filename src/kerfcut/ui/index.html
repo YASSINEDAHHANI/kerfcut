@@ -129,6 +129,13 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 .addalt{border:1px dashed var(--line2);background:none;border-radius:7px;color:var(--muted);padding:5px 8px;font-size:12px;text-align:left}
 .addalt:hover{color:var(--text);border-color:#4a505a}
 .cw{grid-column:1/-1;display:grid;gap:8px;padding:8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px}
+.same{grid-column:1/-1;justify-self:start}
+.mem{border-top:1px solid var(--line);margin-top:6px;padding:10px 0 14px}
+.mem summary{cursor:pointer;font-weight:600;margin-bottom:8px}
+.mem .list{max-height:240px;overflow:auto;margin:0 0 10px}
+.mem .fix{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+.mem .fix .a{color:var(--muted)} .mem .fix .b{font-weight:600;flex:1}
+.mem .add{display:flex;gap:6px;margin-bottom:10px} .mem .add input{flex:1;min-width:0}
 .cw .wds{display:flex;flex-wrap:wrap;gap:5px}
 .cw .wd{border:1px solid var(--line2);background:var(--bg);border-radius:6px;padding:3px 9px}
 .cw .wd.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
@@ -302,6 +309,15 @@ h4{margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06e
             <button class="btn ghost" id="undoText" disabled>Undo edits</button>
           </div>
         </div>
+        <details class="mem" id="mem"><summary id="memTitle">Memory</summary>
+          <p class="hint">Words you fix here are right by themselves in your next videos. Remove one if it changes a word
+            it shouldn't.</p>
+          <div class="list" id="memList"></div>
+          <div class="add"><input type="text" id="memA" dir="auto" placeholder="As heard (wrong)">
+            <input type="text" id="memB" dir="auto" placeholder="Right word">
+            <button class="btn small" id="memAdd">Add</button></div>
+          <label class="chk"><input type="checkbox" id="memLearn" checked> Remember my corrections when I save</label>
+        </details>
       </div>
 
       <div class="pane" id="p-export" hidden>
@@ -412,7 +428,7 @@ function render() {
   document.title = v.name + " — kerf";
   keep.clear(); S.phrases.forEach(p => keep.set(p.id, p.keep));
   $("#anCard").open = !S.phrases.length;
-  computeSegs(); setView(view, true); renderTakes(); renderTimeline(); renderExport(); loadCues();
+  computeSegs(); setView(view, true); renderTakes(); renderTimeline(); renderExport(); loadCues(); loadMemory();
   $("#pvbox").style.aspectRatio = v.width && v.height ? `${v.width} / ${v.height}` : "9 / 16";
 }
 
@@ -813,9 +829,59 @@ $("#cues").addEventListener("click", e => {
   const go = () => { player.currentTime = +b.dataset.t + 0.05; player.pause(); };
   player.readyState >= 1 ? go() : player.addEventListener("loadedmetadata", go, {once: true});
 });
+// the same wrong word in other lines: offer to fix them all at once
+const bare = w => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+function repeats(i) {
+  const a = cues[i].text.trim().split(/\s+/), b = toks(cueNow(i)), out = [];
+  if (a.length !== b.length) return out;
+  a.forEach((w, n) => {
+    const heard = bare(w), right = bare(b[n]);
+    if (!heard || !right || heard === right || out.some(r => r.heard === heard)) return;
+    const lines = cues.map((_, k) => k).filter(k => k !== i && toks(cueNow(k)).some(t => bare(t) === heard));
+    if (lines.length) out.push({heard, right, lines});
+  });
+  return out;
+}
+$("#cues").addEventListener("focusout", e => { if (e.target.dataset.i !== undefined) drawSame(+e.target.dataset.i); });
+function drawSame(i) {
+  const row = $(`.cue[data-i="${i}"]`); if (!row || !cues[i]) return;
+  row.querySelectorAll(".same").forEach(x => x.remove());
+  for (const r of repeats(i)) {
+    const b = document.createElement("button");
+    b.className = "btn small same";
+    b.innerHTML = `Also fix <bdi>${esc(r.heard)}</bdi> → <bdi>${esc(r.right)}</bdi> in ${r.lines.length} more line${r.lines.length > 1 ? "s" : ""}`;
+    b.onclick = () => {
+      for (const k of r.lines) {
+        const c = cueNow(k); c.text = toks(c).map(t => bare(t) === r.heard ? t.replace(r.heard, () => r.right) : t).join(" ");
+        $(`#cues input[data-i="${k}"]`).value = c.text; setCue(k, c);
+      }
+      b.remove(); if (openCue !== null) drawWords();
+    };
+    row.append(b);
+  }
+}
+
+// corrections kerf remembers for the next videos
+let fixes = [];
+async function loadMemory(body) {
+  const old = new Set(fixes.map(f => f.join("\n")));
+  try { fixes = (await api("/api/words", body)).fixes; } catch (e) { if (body) toast(e.message, "err"); return 0; }
+  $("#memTitle").textContent = `Memory (${fixes.length} correction${fixes.length === 1 ? "" : "s"})`;
+  $("#memList").innerHTML = [...fixes].reverse().map(([a, b]) => `<div class="fix"><bdi class="a">${esc(a)}</bdi><span>→</span>
+    <bdi class="b">${esc(b)}</bdi><button class="btn small ghost" data-forget="${esc(a)}" title="Forget this correction">✕</button></div>`).join("")
+    || `<p class="hint">Nothing yet. Fix a word above and save.</p>`;
+  return fixes.filter(f => !old.has(f.join("\n"))).length;
+}
+$("#memList").onclick = e => { const b = e.target.closest("[data-forget]"); if (b) loadMemory({remove: [b.dataset.forget]}); };
+$("#memAdd").onclick = async () => {
+  if (await loadMemory({heard: $("#memA").value, right: $("#memB").value})) $("#memA").value = $("#memB").value = "";
+};
+$("#memLearn").checked = store.get("learn", true);
+$("#memLearn").onchange = e => store.set("learn", e.target.checked);
+
 $("#undoText").onclick = () => { edits.clear(); renderCues(); };
 const retext = () => startJob("retext", {cues: cues.map((c, i) => ({start: c.start, end: c.end, ...cueNow(i)})),
-  style: styleBody(), ...exportOpts()});
+  style: styleBody(), learn: $("#memLearn").checked, ...exportOpts()});
 $("#saveText").onclick = retext;
 
 // ------------------------------------------------------------------ export
@@ -876,7 +942,9 @@ async function poll() {
   $("#pillText").textContent = `${j.label} · ${Math.round(j.elapsed)} s`;
   if (j.running) { setTimeout(poll, 500); return; }
   job = null; setBusy(false);
-  if (j.cancelled) toast("Stopped.");
+  const learned = await loadMemory();
+  if (j.kind === "retext" && j.code === 0 && learned) toast(`Captions re-rendered. ${learned} correction${learned > 1 ? "s" : ""} remembered for your next videos.`, "ok");
+  else if (j.cancelled) toast("Stopped.");
   else if (j.code === 0) toast(DONE[j.kind] || "Done.", "ok");
   else {
     const err = $("#logText").textContent.split("\n").reverse().find(l => /^error|problem|failed/i.test(l));

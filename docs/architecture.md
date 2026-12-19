@@ -8,6 +8,7 @@ src/kerfcut/
 ├─ audio.py          10 ms RMS envelope, speech islands, onset snapping, phrase clips, chunk packing
 ├─ models.py         Word, Island, Decision, Segment
 ├─ fonts.py          Google Fonts download, TTF metadata (family, weight, metrics, coverage), script fallback
+├─ memory.py         corrections memory: learned from an edited .srt, applied to every transcript
 ├─ agent_skills.py   copies skills/ into every coding agent's skills folder
 ├─ skills/           kerf-captions, kerf-cutter (SKILL.md each)
 ├─ ui/               `kerf ui`: stdlib HTTP server (server.py) + one self-contained page (index.html)
@@ -69,6 +70,15 @@ Use `kerfcut.http` for REST APIs (no SDK dependency) unless the vendor's officia
 - LLM mode: one request per video. Input is one line per phrase (`id | time | dB | text`), roughly
   10-25 tokens each; output is a JSON keep list.
 - Speech-to-text runs on speech only (silence is never sent).
+
+## Corrections memory
+
+- `captions --srt` compares the file with the last render's `.words.json`, caption by caption, and keeps the
+  changed words (`Memory.learn`). The editor saves through the same command, so there is one place that learns.
+- `transcribe_source` applies the fixes after reading the cache: `transcript.json` always holds what the speech
+  model wrote, and a new fix needs no new transcription.
+- Whole words only, longest match first, one pass. Not learned: amounts, changes longer than 3 words, words
+  that don't resemble each other in the same alphabet, files where most words differ (translations).
 
 ## The editor (`kerf ui`)
 

@@ -9,6 +9,7 @@
   kerf check VIDEO                   one small image with several moments of a finished video
   kerf styles [NAME]                 caption looks and every option
   kerf ui [VIDEO]                    the editor in your browser: takes, caption look, text, export
+  kerf words [add | remove]          corrections kerf remembers (it learns them when you fix captions)
   kerf fonts [add NAME | list]       caption fonts: any Google Fonts family, or your own files
   kerf skills [install | uninstall]  agent skills for Claude Code, Copilot, Gemini, Antigravity...
 """
@@ -28,6 +29,7 @@ from .captions import apply_script, groups_from_srt, label_event, make_groups, r
 from .captions.style import OPTIONS, PRESETS, ROTATING, Style, alternatives, describe, option_specs
 from .captions.style import resolve as resolve_style
 from .export import write_edl
+from .memory import Memory, pairs_from_srt, show
 from .models import Island, Word, to_dict
 from .pipeline import plan, takes
 from .pipeline.transcribe import analyze, transcribe_islands
@@ -54,7 +56,22 @@ def _cache_key(video: Path, cfg: dict) -> dict:
 
 
 def transcribe_source(video: Path, cfg: dict, work: Path, fresh: bool = False):
-    """Islands with words for `video`, reusing the cache when nothing relevant changed."""
+    """Islands with words for `video`, with the remembered corrections made. The cache keeps the words as
+    heard, so a new correction needs no new transcription."""
+    islands, th = _hear(video, cfg, work, fresh)
+    memory = Memory.load(cfg)
+    n = 0
+    for i in islands:
+        fixed = memory.apply(i.words)
+        n += [w.text for w in fixed] != [w.text for w in i.words]
+        i.words = fixed
+    if n:
+        log(f"your remembered corrections fixed {n} phrase{'s' if n > 1 else ''}")
+    return islands, th
+
+
+def _hear(video: Path, cfg: dict, work: Path, fresh: bool):
+    """Islands with words as the speech model wrote them, reusing the cache when nothing relevant changed."""
     wav = work / "source16k.wav"
     if not wav.exists() or fresh:
         log("extracting audio")
@@ -343,6 +360,46 @@ def cmd_clean(args, cfg, then_caption: bool = False) -> int:
     return 0
 
 
+def _learn(cfg: dict, text: str, before: list[Word]) -> None:
+    """Remember what was corrected by hand in an .srt since the last render."""
+    memory = Memory.load(cfg)
+    if not memory.path:
+        return
+    added, forgotten = memory.learn(pairs_from_srt(text, before))
+    if added or forgotten:
+        memory.save()
+    for verb, fixes in (("remembered", added), ("forgot", forgotten)):
+        for fix in fixes[:8]:
+            log(f"{verb}: {show(fix)}")
+        if len(fixes) > 8:
+            log(f"{verb} {len(fixes) - 8} more (`kerf words`)")
+
+
+def cmd_words(args, cfg) -> int:
+    memory = Memory.load(cfg)
+    if not memory.path:
+        log("the corrections memory is off ([memory] enabled = false)")
+        return 2
+    if args.action == "list":
+        for fix in memory.fixes.values():
+            print(show(fix))
+        if not memory.fixes:
+            log("nothing remembered yet: fix a word in the editor's Text tab or in an .srt and render again")
+        log(f"file: {memory.path}")
+        return 0
+    if args.action == "add":
+        if not args.heard or not args.right:
+            log('usage: kerf words add "as heard" "right"')
+            return 2
+        memory.add(args.heard, args.right)
+    elif not args.heard or not memory.remove(args.heard):
+        log('not in the list. usage: kerf words remove "as heard"')
+        return 2
+    memory.save()
+    log("saved")
+    return 0
+
+
 def cmd_captions(args, cfg) -> int:
     video = Path(args.video)
     out_dir = Path(args.out or video.parent)
@@ -354,10 +411,12 @@ def cmd_captions(args, cfg) -> int:
         srt = Path(args.srt)
         style = resolve_style(cfg)
         ref = _read_words(_sibling(srt.with_suffix(""), ".words.json")) or _read_words(_sibling(base, ".words.json"))
-        groups = groups_from_srt(srt.read_text(encoding="utf-8-sig"), ref, style.highlight)
+        text = srt.read_text(encoding="utf-8-sig")
+        groups = groups_from_srt(text, ref, style.highlight)
         if not groups:
             log(f"no captions found in {srt}")
             return 2
+        _learn(cfg, text, ref)
         words = [w for g in groups for w in g.words]
         same = srt.resolve() == _sibling(base, ".srt").resolve()  # never overwrite the file being read
         outs = write_captions(groups, words, base, cfg, style, info["duration"], size, target, args.burn,
@@ -373,7 +432,7 @@ def cmd_captions(args, cfg) -> int:
     return 0
 
 
-def _preview_words(video: Path, out_dir: Path, at: float, text: str | None) -> tuple[list[str], str]:
+def _preview_words(video: Path, out_dir: Path, at: float, text: str | None, memory: Memory) -> tuple[list[str], str]:
     if text:
         return text.split(), "your text"
     sources = [(out_dir / f"{video.stem}.kerf" / "transcript.json", "transcript")]
@@ -384,9 +443,9 @@ def _preview_words(video: Path, out_dir: Path, at: float, text: str | None) -> t
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
         if kind == "transcript":
-            phrases = [[w["text"] for w in i["words"]] for i in data["islands"] if i["words"] and i["end"] >= at]
-            if phrases:
-                return phrases[0], "transcript"
+            said = next((i["words"] for i in data["islands"] if i["words"] and i["end"] >= at), None)
+            if said:
+                return [w.text for w in memory.apply([Word(**w) for w in said])], "transcript"
         else:
             words = [w["text"] for w in data["words"] if w["end"] >= at]
             if words:
@@ -401,7 +460,7 @@ def cmd_preview(args, cfg) -> int:
     info = media.probe(video)
     size = _frame_size(cfg, info)
     at = args.at if args.at is not None else round(info["duration"] / 3, 2)
-    toks, source = _preview_words(video, out_dir, at, args.text)
+    toks, source = _preview_words(video, out_dir, at, args.text, Memory.load(cfg))
     if source == "sample text":
         log("no transcript yet: showing sample text (run `kerf transcribe VIDEO` first, or pass --text)")
     words = [Word(t, round(0.3 * n, 2), round(0.3 * n + 0.28, 2)) for n, t in enumerate(toks[:12])]
@@ -557,6 +616,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("video")
         sp.add_argument("-o", "--out", help="output folder (default: next to the video)")
         sp.add_argument("--fresh", action="store_true", help="ignore the cached transcript")
+        sp.add_argument("--no-memory", action="store_true", help="don't use or learn remembered corrections")
         full(sp)
         if asr:
             sp.add_argument("--asr", help="speech-to-text provider (whisper-cpp, faster-whisper, openai, groq, ...)")
@@ -631,6 +691,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("action", nargs="?", choices=["install", "add", "list"], default="install")
     sp.add_argument("name", nargs="?", help="font family (or a .ttf/.otf path) for `add`")
     sp.add_argument("--weight", type=int, help="weight for `add` (default 400)")
+    sp = sub.add_parser("words", help="the corrections kerf remembers: list, add or remove")
+    sp.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
+    sp.add_argument("heard", nargs="?", help="the word or words as the speech model writes them")
+    sp.add_argument("right", nargs="?", help="what they should be")
     sp = sub.add_parser("ui", help="open the kerf editor in your browser (local, nothing is uploaded)")
     sp.add_argument("video", nargs="?", help="a video to open right away")
     sp.add_argument("-o", "--out", help="output folder (default: next to each video)")
@@ -642,7 +706,7 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-NO_VIDEO = {"doctor", "fonts", "styles", "skills"}
+NO_VIDEO = {"doctor", "fonts", "styles", "skills", "words"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -657,6 +721,7 @@ def main(argv: list[str] | None = None) -> int:
         "asr": {"provider": g("asr"), "model": g("model"), "language": g("language"), "prompt": g("prompt")},
         "llm": {"provider": g("llm"), "model": g("llm_model")},
         "captions": {k: g(k) for k in STYLE_FLAGS},
+        "memory": {"enabled": False if g("no_memory") else None},
     }
     try:
         cfg = config.load(args.config, overrides)
@@ -664,8 +729,8 @@ def main(argv: list[str] | None = None) -> int:
             from .ui import serve
             return serve(cfg, args.config, args.video, args.out, args.port, open_browser=not args.no_open)
         if args.cmd in NO_VIDEO:
-            return {"doctor": cmd_doctor, "fonts": cmd_fonts, "styles": cmd_styles, "skills": cmd_skills}[args.cmd](
-                args, cfg)
+            return {"doctor": cmd_doctor, "fonts": cmd_fonts, "styles": cmd_styles, "skills": cmd_skills,
+                    "words": cmd_words}[args.cmd](args, cfg)
         if not Path(args.video).is_file():
             log(f"no such file: {args.video}")
             return 2

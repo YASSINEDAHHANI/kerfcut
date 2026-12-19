@@ -130,6 +130,7 @@ drives the same `kerf` commands, so it shares their caches: changing the look ne
 | `kerf preview VIDEO --styles glow,mix,box` | one image comparing looks on your own footage (`--styles all`; `--clip` for a moving preview of one) |
 | `kerf check VIDEO` | one small image with several moments of a finished video |
 | `kerf styles [NAME]` | lists the looks and every option, or one look's values |
+| `kerf words [add \| remove]` | the corrections kerf remembers |
 | `kerf fonts [add NAME \| list]` | installs fonts: any Google Fonts family, or a .ttf/.otf file |
 | `kerf skills [install \| list \| uninstall]` | agent skills for every project |
 
@@ -198,6 +199,7 @@ A caption never spans a cut in the picture or a pause between phrases, and it ne
 
 - `--script script.txt`: captions take the script's exact spelling, matched word by word to what was actually said; ad-libs stay as heard, unsaid lines are ignored.
 - Or fix the `.srt` by hand and burn it again without transcribing: `kerf captions talk_clean.mp4 --srt talk_clean.srt --burn`. Word timings are kept wherever a caption keeps its word count.
+- Corrections are remembered. Fix a misheard word once, in the editor's Text tab or in the `.srt`, and kerf gets it right in every later video, also with "and"/"the" attached in Arabic (والـ). Amounts and rewritten sentences are never learned, very short words are only replaced next to the same neighbour, and changing a word back makes kerf forget it. `kerf words` lists them (`add "heard" "right"`, `remove "heard"`); `--no-memory` skips it for one command. The list is a plain text file, `~/.config/kerf/words.txt`; to keep one per client, put `[memory]` `file = "D:/clients/acme/words.txt"` in that project's `kerf.toml`.
 - Style single words in the `.srt`: `<b>word</b>` makes it the keyword, `<font color="#ff3366" face="Anton">word</font>` gives it its own colour and font. The editor's Text tab does this with clicks.
 
 ### Into your editor

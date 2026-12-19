@@ -59,6 +59,11 @@ DEFAULTS: dict = {
         "height": 0,
         "fonts_dir": "",  # an extra folder of your own fonts (Google Fonts download automatically)
     },
+    "memory": {
+        # words you corrected once are right in every later video; `kerf words` lists them
+        "enabled": True,
+        "file": "",  # default ~/.config/kerf/words.txt; a project's kerf.toml can name a client's own file
+    },
     "styles": {},  # your named looks: [styles.brand] base = "glow", font = "Poppins", accent = "#ff3366"
 }
 

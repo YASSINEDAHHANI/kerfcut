@@ -48,6 +48,8 @@ gives the captions the script's exact spelling.
 Fix words: edit only the wrong lines in `NAME.srt`, then `kerf captions NAME.mp4 --srt NAME.srt --burn` (no
 transcription). There, `<b>word</b>` picks the keyword and `<font color="#ff3366" face="Anton">word</font>`
 restyles a word.
+kerf remembers corrected words for the next videos (`kerf words` lists them; `kerf words add "heard" "right"`,
+`kerf words remove "heard"`), so don't ask the user to repeat a correction.
 
 ## Setup problems
 

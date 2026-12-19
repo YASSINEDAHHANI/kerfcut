@@ -35,6 +35,7 @@ from ..captions.srt import cues as srt_cues
 from ..captions.srt import mark, read_marks
 from ..captions.style import OPTIONS, PRESETS, ROTATING, Style, option_specs, parse_color
 from ..captions.style import resolve as resolve_style
+from ..memory import Memory
 from ..models import Decision, Island, Word
 from ..pipeline import takes
 
@@ -269,7 +270,7 @@ class App:
             return {"video": None}
         cfg = self.cfg()
         info = s.info
-        islands, key = s.transcript()
+        islands, key = self.transcript()
         plan = s.plan()
         decisions: dict[int, Decision] = {}
         source = None
@@ -311,6 +312,27 @@ class App:
             "rendered_ids": sorted({i for seg in rendered for i in seg.get("island_ids", [])}),
             "outputs": outs,
         }
+
+    def transcript(self) -> tuple[list[Island], dict | None]:
+        """The session's phrases as the kerf commands see them: with the remembered corrections."""
+        islands, key = self.need_session().transcript()
+        memory = Memory.load(config.load(self.config_path))
+        for i in islands:
+            i.words = memory.apply(i.words)
+        return islands, key
+
+    def words(self, body: dict | None = None) -> dict:
+        """The corrections memory; `body` can add a fix or remove some."""
+        memory = Memory.load(config.load(self.config_path))
+        if body:
+            if not memory.path:
+                raise ValueError("the corrections memory is off in your config")
+            for heard in body.get("remove") or []:
+                memory.remove(str(heard))
+            if body.get("heard") or body.get("right"):
+                memory.add(str(body.get("heard") or ""), str(body.get("right") or ""))
+            memory.save()
+        return {"fixes": [list(f) for f in memory.fixes.values()], "file": str(memory.path or "")}
 
     def cues(self) -> dict:
         """The finished captions, with the words restyled by hand if the last render came from the Text tab."""
@@ -477,6 +499,8 @@ class App:
                     f"{self._cue_line(c)}\n" for n, c in enumerate(cues, 1)
                     if str(c.get("text", "")).strip()), encoding="utf-8")
                 argv = ["captions", str(clean), *out, f"--srt={edited}", *self._style_args(body.get("style")), *ov]
+                if body.get("learn") is False:
+                    argv.append("--no-memory")
                 if body.get("burn", True) and clean.suffix == ".mp4":
                     argv.append("--burn")
                 label = "Re-rendering captions with your text"
@@ -496,7 +520,7 @@ class App:
             plan = s.plan() or {}
             words = [w["text"] for w in plan.get("words", []) if w["end"] >= at][:8]
         else:
-            islands, _ = s.transcript()
+            islands, _ = self.transcript()
             isl = next((i for i in islands if i.words and i.end >= at), None)
             if isl:
                 words = [w.text for w in isl.words if w.end >= at] or [w.text for w in isl.words]
@@ -707,6 +731,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._run(lambda: app.style_values(q.get("name", "glow")))
             elif route == "cues":
                 self._run(app.cues)
+            elif route == "words":
+                self._run(app.words)
             elif route == "ls":
                 self._run(lambda: app.ls(q.get("dir", "")))
             elif route == "job":
@@ -738,6 +764,7 @@ class Handler(BaseHTTPRequestHandler):
             "save-style": lambda: app.save_style(body),
             "reveal": lambda: app.reveal(str(body.get("path", ""))),
             "command": lambda: app.command(body),
+            "words": lambda: app.words(body),
         }
         if route in routes:
             self._run(routes[route])

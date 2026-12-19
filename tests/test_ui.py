@@ -41,7 +41,7 @@ def test_forced_choice_keeps_its_reason():
 @pytest.fixture
 def app(tmp_path):
     cfg = tmp_path / "kerf.toml"
-    cfg.write_text('[captions]\nstyle = "box"\n', encoding="utf-8")
+    cfg.write_text(f"[captions]\nstyle = 'box'\n[memory]\nfile = '{tmp_path / 'words.txt'}'\n", encoding="utf-8")
     a = App(str(cfg), None)
     yield a
     import shutil
@@ -78,6 +78,13 @@ def test_cue_lines_carry_hand_made_looks(app):
     assert read_marks(line) == (["une", "vraie", "bséance"], [2], {1: {"color": "#FF3366", "font": "Anton"}})
     with pytest.raises(ValueError, match="colour"):
         app._cue_line({"text": "a", "looks": {"0": {"color": "nope"}}})
+
+
+def test_memory_can_be_edited_from_the_page(app):
+    assert app.words({"heard": "سولمون", "right": "سولمو"})["fixes"] == [["سولمون", "سولمو"]]
+    with pytest.raises(ValueError):
+        app.words({"heard": "x", "right": ""})
+    assert app.words({"remove": ["سولمون"]})["fixes"] == []
 
 
 def test_config_view(app):
