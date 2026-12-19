@@ -129,8 +129,35 @@ def render_overlay(ass: str | Path, dst: str | Path, size: tuple[int, int], dura
     return Path(dst)
 
 
+def render_gray(ass: str | Path, size: tuple[int, int], frames: int, fps: int, fonts_dir: str | Path | None = None):
+    """Subtitles on black as a (frames, h, w) uint8 array."""
+    import numpy as np
+    w, h = size
+    proc = subprocess.run(
+        [need("ffmpeg"), "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+         f"color=c=black:s={w}x{h}:r={fps}:d={(frames + 1) / fps:.3f}", "-vf", _subs(ass, fonts_dir),
+         "-frames:v", str(frames), "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True)
+    if proc.returncode or len(proc.stdout) != frames * w * h:
+        raise MediaError(f"ffmpeg could not draw the captions:\n{proc.stderr.decode('utf-8', 'replace')[-1000:]}")
+    return np.frombuffer(proc.stdout, np.uint8).reshape(frames, h, w)
+
+
+def preview_clip(src: str | Path | None, ass: str | Path, dst: str | Path, at: float, duration: float,
+                 size: tuple[int, int], width: int, fonts_dir: str | Path | None = None) -> Path:
+    """A short silent clip of the moving captions over the video from `at`."""
+    args = [need("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y"]
+    if src is not None:
+        args += ["-ss", f"{max(0.0, at):.3f}", "-i", str(src)]
+    else:
+        args += ["-f", "lavfi", "-i", f"color=c=0x3a3f47:s={size[0]}x{size[1]}:d={duration:.2f}:r=30"]
+    run(args + ["-t", f"{duration:.2f}", "-an", "-vf", f"scale={width}:-2," + _subs(ass, fonts_dir), "-r", "30",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", str(dst)])
+    return Path(dst)
+
+
 def preview_frame(src: str | Path | None, ass: str | Path, dst: str | Path, at: float, size: tuple[int, int],
-                  fonts_dir: str | Path | None = None) -> Path:
+                  fonts_dir: str | Path | None = None, width: int = 0) -> Path:
     """One still: the frame at `at` (or a grey card when there is no video) with the captions on it."""
     args = [need("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y"]
     if src is not None:
@@ -138,7 +165,8 @@ def preview_frame(src: str | Path | None, ass: str | Path, dst: str | Path, at: 
     else:
         args += ["-f", "lavfi", "-i", f"color=c=0x3a3f47:s={size[0]}x{size[1]}:d=1"]
     # 0.1 s in: past the first frame, so a karaoke word is already lit
-    run(args + ["-vf", _subs(ass, fonts_dir), "-ss", "0.1", "-frames:v", "1", str(dst)])
+    vf = _subs(ass, fonts_dir) + (f",scale={width}:-2" if width else "")
+    run(args + ["-vf", vf, "-ss", "0.1", "-frames:v", "1", str(dst)])
     return Path(dst)
 
 
@@ -150,6 +178,18 @@ def stack_images(images: list[Path], dst: str | Path, width: int = 480) -> Path:
     scaled = "".join(f"[{i}:v]scale={width}:-2[s{i}];" for i in range(len(images)))
     graph = scaled + "".join(f"[s{i}]" for i in range(len(images))) + f"hstack=inputs={len(images)}"
     run(args + ["-filter_complex", graph if len(images) > 1 else f"[0:v]scale={width}:-2", "-frames:v", "1", str(dst)])
+    return Path(dst)
+
+
+def frame_sheet(src: str | Path, times: list[float], dst: str | Path, width: int) -> Path:
+    """Stills at `times`, side by side in one image."""
+    args = [need("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y"]
+    for t in times:
+        args += ["-ss", f"{max(0.0, t):.3f}", "-i", str(src)]
+    n = len(times)
+    graph = "".join(f"[{i}:v]trim=end_frame=1,scale={width}:-2[s{i}];" for i in range(n))
+    graph += "".join(f"[s{i}]" for i in range(n)) + (f"hstack=inputs={n}" if n > 1 else "null")
+    run(args + ["-filter_complex", graph, "-frames:v", "1", "-q:v", "4", str(dst)])
     return Path(dst)
 
 

@@ -91,11 +91,15 @@ def test_llm_decisions_uses_one_compact_request(darija, cfg):
 
         def complete(self, system, user):
             calls.append(user)
-            return '```json\n{"keep": [8, 12], "notes": {"7": "false start"}}\n```'
+            return '```json\n{"keep": "8,12-13"}\n```'
 
     rules = takes.rule_decisions(darija["islands"], cfg)
     d = takes.llm_decisions(darija["islands"], FakeLLM(), rules)
-    assert kept(d) == {8, 12}
+    assert kept(d) == {8, 12, 13}
     assert len(calls) == 1
-    assert len(calls[0]) < 8000  # one short line per phrase
-    assert "fake: false start" in d[7].reason
+    by_rule = {r.island_id: r for r in rules}
+    sent = {int(line.split("|")[0].rstrip("x")) for line in calls[0].splitlines()}
+    settled = {i.id for i in darija["islands"] if not i.text or by_rule[i.id].reason.startswith("off-mic")}
+    assert settled and not sent & settled  # noise and off-mic voices cost no tokens
+    assert "false start" in d[7].reason  # the rules' reason is better than 'not chosen'
+    assert d[14].reason == "not chosen by fake"

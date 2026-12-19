@@ -107,7 +107,7 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 
 /* caption look */
 .pvbox{position:relative;margin:12px auto 6px;background:repeating-conic-gradient(#1d2024 0 25%,#16181b 0 50%) 0 0/18px 18px;border-radius:8px;overflow:hidden;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;max-height:46vh}
-.pvbox img{width:100%;height:100%;object-fit:contain;display:block}
+.pvbox img,.pvbox video{width:100%;height:100%;object-fit:contain;display:block}
 .pvbox .veil{position:absolute;inset:0;background:#0008;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .15s}
 .pvbox.busy .veil{opacity:1}
 .pvline{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-bottom:12px}
@@ -123,6 +123,19 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 .field .lbl{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;min-height:18px}
 .field.changed .lbl{color:var(--warn)}
 .field .reset{border:0;background:none;color:var(--warn);padding:0 2px;font-size:13px}
+.many{display:grid;gap:6px}
+.alt{display:flex;gap:6px;align-items:center}
+.alt .x{border:0;background:none;color:var(--muted);padding:0 4px}
+.addalt{border:1px dashed var(--line2);background:none;border-radius:7px;color:var(--muted);padding:5px 8px;font-size:12px;text-align:left}
+.addalt:hover{color:var(--text);border-color:#4a505a}
+.cw{grid-column:1/-1;display:grid;gap:8px;padding:8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px}
+.cw .wds{display:flex;flex-wrap:wrap;gap:5px}
+.cw .wd{border:1px solid var(--line2);background:var(--bg);border-radius:6px;padding:3px 9px}
+.cw .wd.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.cw .wd.key{font-weight:800;text-decoration:underline;text-underline-offset:3px}
+.cw .tools{display:flex;gap:6px;align-items:center}
+.cw .tools input[type=text]{flex:1}
+.cw input[type=color]{width:34px;height:33px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);padding:2px;flex:none}
 .colorbox{display:flex;gap:6px}
 .colorbox input[type=color]{width:34px;height:33px;border:1px solid var(--line2);border-radius:7px;background:var(--bg);padding:2px;flex:none}
 .switch{position:relative;display:inline-block;width:38px;height:22px}
@@ -266,9 +279,9 @@ h4{margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06e
 
       <div class="pane" id="p-look" hidden>
         <div class="chips" id="styleChips"></div>
-        <div class="pvbox" id="pvbox"><img id="pvImg" alt=""><div class="veil"><div class="spin" style="width:22px;height:22px"></div></div></div>
+        <div class="pvbox" id="pvbox"><img id="pvImg" alt=""><video id="pvVid" muted loop playsinline hidden></video><div class="veil"><div class="spin" style="width:22px;height:22px"></div></div></div>
         <div class="pvline"><span id="pvText">The preview uses the frame and words at the player's position.</span>
-          <button class="btn small" id="pvRefresh">Refresh</button></div>
+          <button class="btn small" id="pvPlay">▶ Play it</button><button class="btn small ghost" id="pvRefresh">Still</button></div>
         <div id="opts"></div>
         <div class="row">
           <button class="btn" id="saveStyle">Save as my style…</button>
@@ -281,8 +294,8 @@ h4{margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06e
         <div id="textEmpty"><p class="hint">Render the captions first (Export tab). Then fix any word or spelling here and
           re-render: the timing stays the same.</p></div>
         <div id="textBody" hidden>
-          <p class="hint">Click a time to see that caption. Clear a line to remove it. Making captions again from the Export
-            tab starts over from the speech and replaces these edits.</p>
+          <p class="hint">Fix any word, or clear a line to remove it. Click into a line to pick its key word, or to give
+            one word its own colour or font. Click a time to see that caption.</p>
           <div class="cues" id="cues"></div>
           <div class="row" style="position:sticky;bottom:-14px;background:var(--panel);padding:10px 0 14px">
             <button class="btn primary jobbtn" id="saveText" disabled>Save and re-render captions</button>
@@ -569,12 +582,23 @@ function stepOf(o) {
   if (/size$/.test(o.key)) return 'step="2" min="0"';
   return 'step="0.5" min="0"';
 }
+const altsOf = v => { const a = String(v ?? "").split("|").map(x => x.trim()).filter(Boolean); return a.length ? a : [""]; };
+function manyHTML(o, v) {
+  const alts = altsOf(v), ph = o.key === "glow_color" ? "same as key word" : "";
+  return `<span class="many" data-many="${o.key}">${alts.map((a, i) => `<span class="alt">
+    ${o.color ? `<input type="color" data-ac="${i}" value="${hex6(a)}">` : ""}
+    <input type="text" data-a="${i}" value="${esc(a)}" spellcheck="false" ${o.font ? 'list="fontlist"' : ""} placeholder="${ph}">
+    ${alts.length > 1 ? `<button class="x" data-ax="${i}" title="Remove">✕</button>` : ""}</span>`).join("")}
+    <button class="addalt" data-add="1">+ another ${o.color ? "colour" : "font"} (captions take turns)</button></span>`;
+}
+const manyValue = box => $$("[data-a]", box).map(x => x.value.trim()).filter(Boolean).join(" | ");
 function fieldHTML(o) {
   const v = curVal(o.key), changed = o.key in style.opts, k = o.key;
   let input;
   if (o.kind === "bool") input = `<label class="switch"><input type="checkbox" data-k="${k}" ${v ? "checked" : ""}><span></span></label>`;
   else if (o.choices) input = `<select data-k="${k}">${o.choices.map(c => `<option ${c === String(v) ? "selected" : ""}>${c}</option>`).join("")}</select>`;
   else if (o.kind === "int" || o.kind === "float") input = `<input type="number" data-k="${k}" value="${esc(v)}" ${stepOf(o)}>`;
+  else if (o.many) input = manyHTML(o, v);
   else if (o.color) input = `<span class="colorbox"><input type="color" data-c="${k}" value="${hex6(v)}"><input type="text" data-k="${k}" value="${esc(v)}" spellcheck="false" placeholder="${k === "glow_color" ? "same as key word" : ""}"></span>`;
   else if (o.font) input = `<input type="text" list="fontlist" data-k="${k}" value="${esc(v)}" spellcheck="false">`;
   else if (k === "position") input = `<input type="text" list="poslist" data-k="${k}" value="${esc(v)}">`;
@@ -607,10 +631,14 @@ function setOpt(k, raw) {
   if ((o.kind === "int" || o.kind === "float") && Number.isNaN(v)) return;
   if (k === "position" && raw !== "" && !isNaN(+raw)) v = +raw;
   if (String(v) === String(style.base[k])) delete style.opts[k]; else style.opts[k] = v;
-  refreshField(k); saveStyleLocal(); schedulePreview();
+  refreshField(k); saveStyleLocal(); if (k === "animation" || k === "layout") pvMoving = true; schedulePreview();
 }
 $("#opts").addEventListener("change", e => {
-  const el = e.target;
+  const el = e.target, box = el.closest("[data-many]");
+  if (box) {
+    if (el.dataset.ac) { const t = $(`[data-a="${el.dataset.ac}"]`, box); t.value = recolor(t.value, el.value); }
+    setOpt(box.dataset.many, manyValue(box)); return;
+  }
   if (el.dataset.k) setOpt(el.dataset.k, el.type === "checkbox" ? el.checked : el.value);
   if (el.dataset.c) {
     const k = el.dataset.c, t = $(`input[type=text][data-k="${k}"]`), old = String(t.value);
@@ -618,6 +646,24 @@ $("#opts").addEventListener("change", e => {
     t.value = (el.value + alpha).toUpperCase(); setOpt(k, t.value);
   }
 });
+// a new first colour: the rest of a gradient and the opacity stay
+const recolor = (old, hex) => { const [first, ...rest] = String(old).split(","), f = first.trim();
+  return [(hex + (/^#[0-9a-f]{8}$/i.test(f) ? f.slice(7) : "")).toUpperCase(), ...rest].join(","); };
+const SPARE = {color: ["#FFD60A", "#FF2D78", "#22D3EE", "#34C759", "#AF52DE"], font: ["Anton", "Lobster", "Permanent Marker", "Bebas Neue"],
+  arabic: ["Lalezar", "Aref Ruqaa:700", "Tajawal:800", "Rakkas"]};
+$("#opts").addEventListener("click", e => {
+  const box = e.target.closest("[data-many]"); if (!box) return;
+  const k = box.dataset.many, o = OPT[k];
+  if (e.target.dataset.ax) e.target.closest(".alt").remove();
+  else if (e.target.dataset.add) {
+    const now = manyValue(box), used = altsOf(now).map(x => x.toLowerCase());
+    const next = SPARE[o.color ? "color" : /arabic/.test(k) ? "arabic" : "font"].find(x => !used.includes(x.toLowerCase())) || "";
+    if (!next) return;
+    setOpt(k, [now || (o.color ? "#FFFFFF" : ""), next].filter(Boolean).join(" | ")); redrawMany(k); return;
+  } else return;
+  setOpt(k, manyValue(box)); redrawMany(k);
+});
+function redrawMany(k) { const box = $(`[data-many="${k}"]`); if (box) box.outerHTML = manyHTML(OPT[k], curVal(k)); }
 $("#opts").addEventListener("input", e => {
   const el = e.target;
   if (el.dataset.c) { const t = $(`input[type=text][data-k="${el.dataset.c}"]`); const old = String(t.value);
@@ -642,7 +688,7 @@ function renderChips() {
 $("#styleChips").onclick = e => {
   const b = e.target.closest("[data-s]"); if (!b || b.dataset.s === style.name) return;
   if (Object.keys(style.opts).length && !confirm("Switch style? Your changes to this one will be reset.")) return;
-  loadStyle(b.dataset.s);
+  pvMoving = true; loadStyle(b.dataset.s);
 };
 const saveStyleLocal = () => store.set("style", {name: style.name, opts: style.opts});
 const styleBody = () => ({name: style.name, options: style.opts});
@@ -664,7 +710,7 @@ $("#copyCmd").onclick = async () => {
   } catch (e) { toast(e.message, "err"); }
 };
 
-let pvTimer = null, pvSeq = 0, pvDirty = true;
+let pvTimer = null, pvSeq = 0, pvDirty = true, pvMoving = true;
 function schedulePreview(delay = 450) {
   pvDirty = true;
   if (!S?.video || pane !== "look") return;
@@ -682,21 +728,33 @@ async function runPreview() {
   $("#pvbox").classList.add("busy");
   try {
     const at = previewTime();
-    const r = await api("/api/preview", {style: styleBody(), at, on: view === "source" ? "source" : "clean"});
+    const r = await api("/api/preview", {style: styleBody(), at, on: view === "source" ? "source" : "clean", clip: pvMoving});
     if (seq !== pvSeq) return;
-    $("#pvImg").src = r.url;
+    $("#pvImg").hidden = r.clip; $("#pvVid").hidden = !r.clip;
+    if (r.clip) { $("#pvVid").src = r.url; $("#pvVid").play().catch(() => {}); } else { $("#pvVid").pause(); $("#pvImg").src = r.url; }
     $("#pvText").textContent = r.text ? `“${r.text}” · ${fmt(at)}` : `Sample text · ${fmt(at)} (analyze the video to see its own words)`;
   } catch (e) { if (seq === pvSeq) $("#pvText").textContent = "⚠ " + e.message; }
   finally { if (seq === pvSeq) $("#pvbox").classList.remove("busy"); }
 }
-$("#pvRefresh").onclick = () => runPreview();
+$("#pvRefresh").onclick = () => { pvMoving = false; runPreview(); };
+$("#pvPlay").onclick = () => { pvMoving = true; runPreview(); };
 player.addEventListener("pause", () => schedulePreview(150));
 player.addEventListener("seeked", () => { if (player.paused) schedulePreview(250); });
 
 // ------------------------------------------------------------------ text
+let cuesEdited = false, openCue = null, openWord = 0;
 async function loadCues() {
-  try { cues = (await api("/api/cues")).cues; } catch { cues = []; }
-  edits.clear(); renderCues();
+  try { const r = await api("/api/cues"); cues = r.cues; cuesEdited = r.edited; } catch { cues = []; cuesEdited = false; }
+  edits.clear(); openCue = null; renderCues();
+}
+const toks = c => c.text.trim().split(/\s+/).filter(Boolean);
+const cueNow = i => edits.get(i) || {text: cues[i].text, keys: [...cues[i].keys], looks: JSON.parse(JSON.stringify(cues[i].looks))};
+const sig = c => JSON.stringify([c.text.trim(), [...c.keys].sort(), Object.entries(c.looks).sort()]);
+function setCue(i, c) {
+  if (sig(c) === sig(cues[i])) edits.delete(i); else edits.set(i, c);
+  const row = $(`.cue[data-i="${i}"]`);
+  row.classList.toggle("edited", edits.has(i)); row.classList.toggle("gone", !c.text.trim());
+  updateEdits();
 }
 function renderCues() {
   $("#textEmpty").hidden = cues.length > 0; $("#textBody").hidden = !cues.length;
@@ -704,16 +762,50 @@ function renderCues() {
     <input type="text" dir="auto" data-i="${i}" value="${esc(c.text)}"></div>`).join("");
   updateEdits();
 }
+function drawWords() {
+  $$(".cw").forEach(x => x.remove());
+  if (openCue === null || !cues[openCue]) return;
+  const c = cueNow(openCue), ws = toks(c); if (!ws.length) return;
+  openWord = Math.min(openWord, ws.length - 1);
+  const look = c.looks[openWord] || {}, isKey = c.keys.includes(openWord);
+  $(`.cue[data-i="${openCue}"]`).insertAdjacentHTML("beforeend", `<div class="cw"><div class="wds" dir="auto">${ws.map((w, n) =>
+    `<button class="wd ${n === openWord ? "sel" : ""} ${c.keys.includes(n) ? "key" : ""}" data-w="${n}" style="${
+      c.looks[n]?.color ? `color:${esc(c.looks[n].color)}` : ""}">${esc(w)}</button>`).join("")}</div>
+    <div class="tools"><button class="btn small" data-key="1" title="The word that stands out in this caption">${isKey ? "★ Key word" : "☆ Make key word"}</button>
+      <input type="color" data-wc="1" value="${hex6(look.color || "#ffffff")}" title="Colour of this word">
+      <input type="text" data-wf="1" list="fontlist" value="${esc(look.font || "")}" placeholder="Font of this word">
+      <button class="btn small ghost" data-wclear="1" ${look.color || look.font ? "" : "disabled"}>Clear</button></div></div>`);
+}
 function updateEdits() {
   const n = edits.size;
   $("#saveText").disabled = !n || !!job; $("#undoText").disabled = !n;
   $("#saveText").textContent = n ? `Save ${n} change${n > 1 ? "s" : ""} and re-render` : "Save and re-render captions";
 }
 $("#cues").addEventListener("input", e => {
-  const i = +e.target.dataset.i; if (Number.isNaN(i)) return;
-  const v = e.target.value; if (v.trim() === cues[i].text.trim()) edits.delete(i); else edits.set(i, v);
-  const row = e.target.closest(".cue"); row.classList.toggle("edited", edits.has(i)); row.classList.toggle("gone", edits.has(i) && !v.trim());
-  updateEdits();
+  if (e.target.dataset.i === undefined) return;
+  const i = +e.target.dataset.i, c = cueNow(i); c.text = e.target.value;
+  const n = toks(c).length;
+  c.keys = c.keys.filter(k => k < n); Object.keys(c.looks).forEach(k => { if (+k >= n) delete c.looks[k]; });
+  setCue(i, c); if (openCue === i) drawWords();
+});
+$("#cues").addEventListener("focusin", e => {
+  if (e.target.dataset.i === undefined || openCue === +e.target.dataset.i) return;
+  openCue = +e.target.dataset.i; const c = cueNow(openCue); openWord = c.keys[0] ?? Math.max(0, toks(c).length - 1); drawWords();
+});
+$("#cues").addEventListener("change", e => {
+  if (!e.target.dataset.wc && !e.target.dataset.wf) return;
+  const c = cueNow(openCue), look = {...(c.looks[openWord] || {})};
+  if (e.target.dataset.wc) look.color = e.target.value.toUpperCase(); else if (e.target.value.trim()) look.font = e.target.value.trim(); else delete look.font;
+  if (look.color || look.font) c.looks[openWord] = look; else delete c.looks[openWord];
+  setCue(openCue, c); drawWords();
+});
+$("#cues").addEventListener("click", e => {
+  const b = e.target.closest("[data-w],[data-key],[data-wclear]"); if (!b) return;
+  const c = cueNow(openCue);
+  if (b.dataset.w !== undefined) openWord = +b.dataset.w;
+  else if (b.dataset.key) c.keys = c.keys.includes(openWord) ? [] : [openWord];
+  else delete c.looks[openWord];
+  setCue(openCue, c); drawWords();
 });
 $("#cues").addEventListener("click", e => {
   const b = e.target.closest("[data-t]"); if (!b) return;
@@ -722,8 +814,9 @@ $("#cues").addEventListener("click", e => {
   player.readyState >= 1 ? go() : player.addEventListener("loadedmetadata", go, {once: true});
 });
 $("#undoText").onclick = () => { edits.clear(); renderCues(); };
-$("#saveText").onclick = () => startJob("retext", {cues: cues.map((c, i) => ({...c, text: edits.has(i) ? edits.get(i) : c.text})),
-  style: styleBody(), burn: $("#exBurn").checked, overlay: $("#exOverlay").value});
+const retext = () => startJob("retext", {cues: cues.map((c, i) => ({start: c.start, end: c.end, ...cueNow(i)})),
+  style: styleBody(), ...exportOpts()});
+$("#saveText").onclick = retext;
 
 // ------------------------------------------------------------------ export
 function renderExport() {
@@ -750,7 +843,13 @@ $("#files").onclick = async e => {
   if (r) try { await api("/api/reveal", {path: r.dataset.reveal}); } catch (er) { toast(er.message, "err"); }
 };
 const exportOpts = () => { const o = {burn: $("#exBurn").checked, overlay: $("#exOverlay").value}; store.set("export", o); return o; };
-$("#exAll").onclick = () => startJob("captions", {keep: keptIds(), style: styleBody(), script: $("#anScript").value, ...exportOpts()});
+$("#exAll").onclick = () => {
+  if (cuesEdited || edits.size) {  // a new look keeps the corrected text, unless the cut itself changed
+    if (keptIds().join(",") === S.rendered_ids.join(",")) return retext();
+    if (!confirm("Your takes changed, so the captions are made again from the speech and your text edits are lost. Continue?")) return;
+  }
+  startJob("captions", {keep: keptIds(), style: styleBody(), script: $("#anScript").value, ...exportOpts()});
+};
 $("#exCut").onclick = () => startJob("cut", {keep: keptIds()});
 $("#exBurn").onchange = $("#exOverlay").onchange = exportOpts;
 

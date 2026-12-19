@@ -20,7 +20,8 @@ src/kerfcut/
 ├─ captions/
 │  ├─ style.py       presets, [styles.NAME], option validation, colours and gradients
 │  ├─ group.py       words -> captions (hard breaks, balanced split, glue) and each caption's keyword
-│  ├─ ass.py         the .ass writer: hero / inline / karaoke layouts for libass
+│  ├─ ass.py         the .ass writer: hero / inline / karaoke / spotlight layouts and all motion, for libass
+│  ├─ ruler.py       word positions on screen, measured by rendering them with libass
 │  ├─ align.py       script spelling onto the spoken words
 │  └─ srt.py         .srt out, and an edited .srt back in
 └─ export/edl.py     CMX 3600 EDL
@@ -82,3 +83,16 @@ Use `kerfcut.http` for REST APIs (no SDK dependency) unless the vendor's officia
 - `plan.json` keeps `rendered`: the segments of the last finished render. A `--plan-only` run (the page's
   analysis) never makes an old render look current.
 
+## Caption motion
+
+- A caption's direction is the direction of most of its words (tie: the whole video's). Words of the other
+  direction get an RLM or LRM: libass treats each override block as its own bidi paragraph, and an unmarked
+  mixed line comes out scrambled.
+- A moving or growing word is its own event holding the whole line, the other words invisible. In a centred line
+  a word that grows by d shifts the line start by d/2 and its own centre by 0, so it scales in place without any
+  position being computed.
+- Sweeps (`wipe`, `fill`) and the `spotlight` box do need positions. `ruler.py` draws each word alone in its line,
+  one small grey frame per word, and reads the ink's extent. libass's own `\kf` sweep can't be used: it always runs
+  left to right. Measured line breaks are written as `\N` with `\q2`, so a growing word never re-wraps the line.
+- `write_ass` makes two passes when a ruler is given: the first only collects the lines to measure.
+- `'a | b | c'` in a font or colour option: `Style.variant(n)` picks the value for the n-th caption.

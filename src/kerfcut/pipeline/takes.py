@@ -106,34 +106,31 @@ def rule_decisions(islands: list[Island], cfg: dict, window: float = 90.0) -> li
     return [dec[i.id] for i in islands]
 
 
-SYSTEM_PROMPT = """You edit raw talking-head recordings. You get numbered speech phrases in order, \
-each with time, loudness and a rough automatic transcript (it may contain errors). The recording \
-contains false starts, repeated takes, crew or director remarks ("again", "cut", "go back", in any \
-language), and chatter before and after the real content.
+SYSTEM_PROMPT = """You edit raw talking-head recordings. Input: numbered speech phrases in order, "id|text", \
+from a rough automatic transcript. "x" after the id marks what simple rules would drop.
 
 Choose the phrases that form ONE clean, complete delivery of the script, in order:
-- For a line said several times, keep only the best complete take (usually the last full one).
-- Drop false starts, stumbles, cues, off-mic chatter, and anything before the content starts or after it ends.
-- Never keep two takes of the same line. Keep the original order.
+- For a line said several times keep only the best complete take, usually the last full one.
+- Drop false starts, stumbles, crew or director remarks in any language, and chatter before or after the content.
 
-Reply with JSON only: {"keep": [ids in order], "notes": {"id": "short reason for each dropped id"}}"""
+Reply with JSON only, ranges allowed: {"keep": "8,12-15,40"}"""
 
 
 def llm_decisions(islands: list[Island], llm, rules: list[Decision], script: str = "") -> list[Decision]:
-    """One small request: a compact numbered table in, a keep list out."""
+    """One small request: the phrases that could be kept in, a list of ids out (output tokens cost the most).
+    Silence, noise and off-mic voices are settled by the rules and never sent."""
     from ..llm.base import extract_json
 
     rule_by = {d.island_id: d for d in rules}
-    lines = []
-    for i in islands:
-        hint = "" if rule_by[i.id].keep else f"  [rules: {rule_by[i.id].reason}]"
-        lines.append(f"{i.id} | {i.start:.1f}-{i.end:.1f}s | {i.peak_db:.0f}dB | {i.text or '(no words)'}{hint}")
-    user = ("Phrases:\n" + "\n".join(lines) +
-            (f"\n\nThe intended script (use it to pick takes):\n{script.strip()}" if script.strip() else ""))
-    data = extract_json(llm.complete(SYSTEM_PROMPT, user))
-    keep = {int(k) for k in data.get("keep", [])}
-    notes = {int(k): str(v) for k, v in (data.get("notes") or {}).items()}
-    return [Decision(i.id, i.id in keep, "" if i.id in keep else f"{llm.name}: {notes.get(i.id, 'not chosen')}")
+    sent = [i for i in islands if i.text and not rule_by[i.id].reason.startswith("off-mic")]
+    user = "\n".join(f"{i.id}{'' if rule_by[i.id].keep else 'x'}|{i.text}" for i in sent)
+    if script.strip():
+        user += f"\n\nThe intended script (use it to pick takes):\n{script.strip()}"
+    keep = extract_json(llm.complete(SYSTEM_PROMPT, user)).get("keep", [])
+    ids = parse_ids(keep) if isinstance(keep, str) else {int(k) for k in keep}
+    ids &= {i.id for i in sent}
+    return [Decision(i.id, True) if i.id in ids else
+            rule_by[i.id] if not rule_by[i.id].keep else Decision(i.id, False, f"not chosen by {llm.name}")
             for i in islands]
 
 
@@ -149,6 +146,19 @@ def parse_ids(spec: str | None) -> set[int]:
         else:
             out.add(int(part))
     return out
+
+
+def format_ids(ids) -> str:
+    """[1,2,3,7] -> '1-3,7' (parse_ids reads it back)"""
+    nums = sorted({int(i) for i in ids})
+    parts, n = [], 0
+    while n < len(nums):
+        m = n
+        while m + 1 < len(nums) and nums[m + 1] == nums[m] + 1:
+            m += 1
+        parts.append(str(nums[n]) if m == n else f"{nums[n]}-{nums[m]}")
+        n = m + 1
+    return ",".join(parts)
 
 
 def apply_overrides(decisions: list[Decision], keep: set[int], drop: set[int]) -> list[Decision]:

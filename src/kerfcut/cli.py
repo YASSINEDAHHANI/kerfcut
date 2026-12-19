@@ -5,7 +5,8 @@
   kerf clean VIDEO                   cut silences + retakes -> VIDEO_clean.mp4, cut log, EDL
   kerf captions VIDEO                captions for a video as it is -> .ass/.srt (+ --burn, --overlay)
   kerf run VIDEO                     clean, then caption the clean cut (no second transcription)
-  kerf preview VIDEO                 a still of the captions, or several styles side by side
+  kerf preview VIDEO                 a still of the captions, a moving clip, or several styles side by side
+  kerf check VIDEO                   one small image with several moments of a finished video
   kerf styles [NAME]                 caption looks and every option
   kerf ui [VIDEO]                    the editor in your browser: takes, caption look, text, export
   kerf fonts [add NAME | list]       caption fonts: any Google Fonts family, or your own files
@@ -17,13 +18,14 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
 
 from . import __version__, config, media
-from .captions import apply_script, groups_from_srt, label_event, make_groups, write_ass, write_srt
-from .captions.style import OPTIONS, PRESETS, Style, describe, option_specs
+from .captions import apply_script, groups_from_srt, label_event, make_groups, read_srt, write_ass, write_srt
+from .captions.style import OPTIONS, PRESETS, ROTATING, Style, alternatives, describe, option_specs
 from .captions.style import resolve as resolve_style
 from .export import write_edl
 from .models import Island, Word, to_dict
@@ -85,6 +87,29 @@ def print_table(islands, decisions=None):
         print(f"{mark}#{i.id:<3} {i.start:7.2f}-{i.end:7.2f}  {i.peak_db:5.0f} dB  {i.text}{why}")
 
 
+def _brief(args) -> bool:
+    """Short output for coding agents (and pipes), where every line costs tokens; --full for all of it."""
+    return not getattr(args, "full", False) and not sys.stdout.isatty()
+
+
+def print_brief_table(islands, decisions):
+    """The same decisions in a fraction of the text: kept phrases whole, false starts shortened, the rest as ids."""
+    dec = {d.island_id: d for d in decisions}
+    noise: dict[str, list[int]] = {}
+    for i in islands:
+        d = dec[i.id]
+        if d.keep:
+            print(f"KEEP #{i.id} {i.start:.1f}s {i.text}")
+        elif not i.text or re.match(r"production cue|off-mic|inside a retake", d.reason):
+            why = d.reason if d.reason.startswith("inside") else re.sub(r" \(.*", "", d.reason)
+            noise.setdefault(why, []).append(i.id)
+        else:
+            text = i.text if len(i.text) <= 34 else i.text[:32].rstrip() + "…"
+            print(f"drop #{i.id} {text} <- {re.sub(r', retaken at .*?(?= [(]|$)', '', d.reason)}")
+    for why, ids in noise.items():
+        print(f"drop {takes.format_ids(ids)} <- {why}")
+
+
 def _frame_size(cfg: dict, info: dict) -> tuple[int, int]:
     c = cfg["captions"]
     if c.get("width") and c.get("height"):
@@ -110,13 +135,20 @@ def _script_text(args) -> str:
     return Path(p).read_text(encoding="utf-8-sig") if p else ""
 
 
+def _ruler(cfg: dict):
+    """Measures word positions with libass, for the looks that need them."""
+    from .captions.ruler import measure
+    from .fonts import fonts_dir
+    return lambda header, pos, width, runs: measure(header, pos, width, runs, fonts_dir(cfg))
+
+
 def write_captions(groups, words, base: Path, cfg: dict, style: Style, total: float, size: tuple[int, int],
                    video: Path | None = None, burn: bool = False, overlay: str | None = None, fps: float = 30.0,
                    srt: bool = True) -> list[Path]:
     from .fonts import FontBook, fonts_dir
     fonts = FontBook(style.font_specs(), cfg, progress=log)
     ass = _sibling(base, ".ass")
-    ass.write_text(write_ass(groups, style, size, fonts, total), encoding="utf-8-sig")
+    ass.write_text(write_ass(groups, style, size, fonts, total, ruler=_ruler(cfg)), encoding="utf-8-sig")
     out = [ass]
     if srt:
         out.append(_sibling(base, ".srt"))
@@ -151,6 +183,23 @@ def captions_from_words(words: list[Word], base: Path, cfg: dict, total: float, 
 # ---------------------------------------------------------------- commands
 
 def cmd_doctor(args, cfg) -> int:
+    if _brief(args):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = _doctor(args, cfg)
+        a = cfg["asr"]
+        if code:
+            print("\n".join(x.strip() for x in buf.getvalue().splitlines() if "PROBLEM" in x or "MISSING" in x))
+        else:
+            print(f"ok: kerf {__version__}, {a['provider']}, model aliases: {', '.join(a.get('models') or {}) or '-'}, "
+                  f"language {a['language']}, style {cfg['captions']['style']}")
+        return code
+    return _doctor(args, cfg)
+
+
+def _doctor(args, cfg) -> int:
     ok = True
     print(f"kerfcut {__version__}")
     for b in ("ffmpeg", "ffprobe"):
@@ -201,7 +250,12 @@ def cmd_transcribe(args, cfg) -> int:
     video = Path(args.video)
     work = _work_dir(video, Path(args.out or video.parent))
     islands, _ = transcribe_source(video, cfg, work, args.fresh)
-    print_table(islands)
+    if _brief(args):
+        for i in islands:
+            if i.text:
+                print(f"#{i.id} {i.start:.1f}s {i.text}")
+    else:
+        print_table(islands)
     return 0
 
 
@@ -257,7 +311,10 @@ def cmd_clean(args, cfg, then_caption: bool = False) -> int:
     Path(f"{base}_cuts.md").write_text(plan.cut_log(video.name, islands, decisions, segments, info["duration"]),
                                        encoding="utf-8")
     Path(f"{base}_cuts.edl").write_text(write_edl(segments, video, cfg["cut"]["fps"], video.stem), encoding="utf-8")
-    print_table(islands, decisions)
+    if not _brief(args):
+        print_table(islands, decisions)
+    elif args.plan_only:
+        print_brief_table(islands, decisions)
     total = segments[-1].out_end
     log(f"\n{info['duration']:.1f} s -> {total:.1f} s in {len(segments)} pieces")
     if args.plan_only:
@@ -349,6 +406,10 @@ def cmd_preview(args, cfg) -> int:
         log("no transcript yet: showing sample text (run `kerf transcribe VIDEO` first, or pass --text)")
     words = [Word(t, round(0.3 * n, 2), round(0.3 * n + 0.28, 2)) for n, t in enumerate(toks[:12])]
     names = [n.strip() for n in args.styles.split(",") if n.strip()] if args.styles else [cfg["captions"]["style"]]
+    if args.styles == "all":
+        names = list(PRESETS)
+    if args.clip and len(names) > 1:
+        raise ValueError("--clip shows one style at a time")
     work = _work_dir(video, out_dir)
     fd = fonts_dir(cfg)
     stills = []
@@ -356,18 +417,27 @@ def cmd_preview(args, cfg) -> int:
         c2 = copy.deepcopy(cfg)
         c2["captions"]["style"] = name
         style = resolve_style(c2)
-        style.animation = "none"  # the settled look
-        g = make_groups(words, style.max_words, style.max_chars, 99.0, highlight=style.highlight)[0]
-        g.start, g.end = 0.0, 30.0
+        groups = make_groups(words, style.max_words, style.max_chars, 99.0, highlight=style.highlight)
+        if not args.clip:
+            style.animation = "none"  # the settled look
+            groups = groups[:1]
+            groups[0].start, groups[0].end = 0.0, 30.0
         fonts = FontBook(style.font_specs(), c2, progress=log)
         ass = work / f"preview_{name}.ass"
         extra = [label_event(name, size)] if len(names) > 1 else []
-        ass.write_text(write_ass([g], style, size, fonts, 30.0, extra), encoding="utf-8-sig")
+        ass.write_text(write_ass(groups, style, size, fonts, 30.0, extra, _ruler(cfg)), encoding="utf-8-sig")
+        if args.clip:
+            mp4 = out_dir / f"{video.stem}_preview.mp4"
+            length = min(groups[-1].end + 0.5, 6.0)
+            at = max(0.0, min(at, info["duration"] - length))
+            media.preview_clip(video if info["has_video"] else None, ass, mp4, at, length, size, args.width, fd)
+            print(mp4)
+            return 0
         png = out_dir / (f"{video.stem}_preview.png" if len(names) == 1 else f"{video.stem}_preview_{name}.png")
-        media.preview_frame(video if info["has_video"] else None, ass, png, at, size, fd)
+        media.preview_frame(video if info["has_video"] else None, ass, png, at, size, fd, args.width)
         stills.append(png)
     if len(stills) > 1:
-        sheet = media.stack_images(stills, out_dir / f"{video.stem}_styles.png")
+        sheet = media.stack_images(stills, out_dir / f"{video.stem}_styles.png", max(180, min(360, 2160 // len(stills))))
         for p in stills:
             p.unlink(missing_ok=True)
         stills = [sheet]
@@ -375,13 +445,34 @@ def cmd_preview(args, cfg) -> int:
     return 0
 
 
+def cmd_check(args, cfg) -> int:
+    """Several moments of a finished video in one small image: one look instead of many full-size frames."""
+    video = Path(args.video)
+    info = media.probe(video)
+    if not info["has_video"]:
+        raise ValueError(f"{video.name} has no picture")
+    n = max(1, min(args.frames, 12))
+    times = [info["duration"] * (i + 0.5) / n for i in range(n)]
+    cues = _sibling(video.with_suffix(""), ".srt")
+    srt = cues if cues.is_file() else video.with_name(re.sub(r"_captioned$", "", video.stem) + ".srt")
+    if srt.is_file():  # late in a caption: all its words are on screen
+        spans = read_srt(srt.read_text(encoding="utf-8-sig"))
+        if spans:
+            picked = [spans[min(len(spans) - 1, int(len(spans) * (i + 0.5) / n))] for i in range(n)]
+            times = [a + (b - a) * 0.85 for a, b, _ in picked]
+    out = media.frame_sheet(video, times, Path(args.out or video.parent) / f"{video.stem}_check.jpg", args.width)
+    print(out)
+    return 0
+
+
 def preset_font_specs() -> list[tuple[str, int]]:
     seen: list[tuple[str, int]] = []
     for name in PRESETS:
         st = resolve_style({"captions": {"style": name}, "styles": {}})
-        for spec in st.font_specs().values():
-            if spec not in seen:
-                seen.append(spec)
+        for n in range(max(len(alternatives(getattr(st, k))) for k in ROTATING)):
+            for spec in st.variant(n).font_specs().values():
+                if spec not in seen:
+                    seen.append(spec)
     return seen
 
 
@@ -458,10 +549,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     on_off = argparse.BooleanOptionalAction
 
+    def full(sp):
+        sp.add_argument("--full", action="store_true",
+                        help="print everything (output is short when it goes to a coding agent or a pipe)")
+
     def common(sp, asr=True):
         sp.add_argument("video")
         sp.add_argument("-o", "--out", help="output folder (default: next to the video)")
         sp.add_argument("--fresh", action="store_true", help="ignore the cached transcript")
+        full(sp)
         if asr:
             sp.add_argument("--asr", help="speech-to-text provider (whisper-cpp, faster-whisper, openai, groq, ...)")
             sp.add_argument("--model", help="speech model: a GGML path, an alias from [asr.models], or a name")
@@ -481,7 +577,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def styling(sp):
         g = sp.add_argument_group("caption look (each overrides the style; `kerf styles` explains them all)")
-        g.add_argument("--style", help="glow, elegant, punchy, karaoke, box, clean, minimal, or your [styles.NAME]")
+        g.add_argument("--style", help=", ".join(PRESETS) + ", or your [styles.NAME]")
         for key, kind, choices, text in option_specs():
             flag, text = "--" + key.replace("_", "-"), text.replace("%", "%%")
             if kind == "bool":
@@ -495,7 +591,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="also write the captions alone on a transparent background (mov: ProRes 4444 for "
                              "Premiere/Resolve/Final Cut; webm: VP9 alpha)")
 
-    sub.add_parser("doctor", help="check tools, models, fonts, API keys and skills")
+    full(sub.add_parser("doctor", help="check tools, models, fonts, API keys and skills"))
     common(sub.add_parser("transcribe", help="list speech phrases with their words"))
     sp = sub.add_parser("clean", help="cut silences and bad takes")
     common(sp)
@@ -520,8 +616,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("-o", "--out", help="output folder (default: next to the video)")
     sp.add_argument("--at", type=float, help="time in seconds (default: a third of the way in)")
     sp.add_argument("--text", help="words to show (default: what is said there, from the cached transcript)")
-    sp.add_argument("--styles", help="several styles side by side, e.g. glow,elegant,punchy,box")
+    sp.add_argument("--styles", help="several styles side by side, e.g. glow,elegant,punchy,box, or all")
+    sp.add_argument("--clip", action="store_true", help="a few seconds of video instead of a still: see it move")
+    sp.add_argument("--width", type=int, default=540, help="width of the preview in px (default 540; 0 = full size)")
     styling(sp)
+    sp = sub.add_parser("check", help="one small image with several moments of a finished video")
+    sp.add_argument("video")
+    sp.add_argument("-o", "--out", help="output folder (default: next to the video)")
+    sp.add_argument("--frames", type=int, default=5, help="how many moments (default 5)")
+    sp.add_argument("--width", type=int, default=216, help="width of each one in px (default 216)")
     sp = sub.add_parser("styles", help="list caption styles and options, or show one style's values")
     sp.add_argument("name", nargs="?")
     sp = sub.add_parser("fonts", help="install the styles' fonts, add any Google Fonts family, or list fonts")
@@ -547,6 +650,8 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
+    if getattr(args, "clip", False) and not args.width:
+        args.width = 540
     g = lambda name: getattr(args, name, None)  # noqa: E731
     overrides = {
         "asr": {"provider": g("asr"), "model": g("model"), "language": g("language"), "prompt": g("prompt")},
@@ -565,6 +670,7 @@ def main(argv: list[str] | None = None) -> int:
             log(f"no such file: {args.video}")
             return 2
         return {"transcribe": cmd_transcribe, "clean": cmd_clean, "captions": cmd_captions, "preview": cmd_preview,
+                "check": cmd_check,
                 "run": lambda a, c: cmd_clean(a, c, then_caption=True)}[args.cmd](args, cfg)
     except (media.MediaError, ValueError, RuntimeError, FileNotFoundError) as e:
         log(f"error: {e}")

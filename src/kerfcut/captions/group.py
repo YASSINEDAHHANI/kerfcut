@@ -15,6 +15,8 @@ from ..pipeline.takes import normalize
 
 _SENTENCE_END = re.compile(r"[.!?؟。！？…]$")
 _DIGIT = re.compile(r"\d")
+_THOUSANDS_HEAD = re.compile(r"^[^\w\s]*[1-9]\d{0,2}(\u00a0\d{3})*$")
+_THOUSANDS_TAIL = re.compile(r"^\d{3}(?!\d)\W*$")
 
 
 def _fold(text: str) -> list[str]:
@@ -69,10 +71,27 @@ class Group:
     start: float
     end: float
     highlight: list[int] = field(default_factory=list)  # indexes into words
+    looks: dict[int, dict] = field(default_factory=dict)  # word index -> {"color": ..., "font": ...} set by hand
 
     @property
     def text(self) -> str:
-        return " ".join(w.text for w in self.words)
+        return " ".join(w.text for w in self.words).replace(NBSP, " ")
+
+
+NBSP = "\u00a0"
+
+
+def join_numbers(words: list[Word]) -> list[Word]:
+    """'5', '900' -> one word '5 900' (no-break space): highlighted whole, never split, and never shown as
+    '900 5' inside a right-to-left caption."""
+    out: list[Word] = []
+    for w in words:
+        prev = out[-1] if out else None
+        if prev and _THOUSANDS_TAIL.match(w.text) and _THOUSANDS_HEAD.match(prev.text) and w.start - prev.end < 0.6:
+            out[-1] = Word(prev.text + NBSP + w.text, prev.start, w.end, min(prev.prob, w.prob))
+        else:
+            out.append(w)
+    return out
 
 
 def _runs(words: list[Word], break_pause: float, cuts: list[float]) -> list[list[Word]]:
@@ -154,7 +173,7 @@ def make_groups(words: list[Word], max_words: int = 4, max_chars: int = 24, brea
     """`cuts`: times where the video jumps (segment starts); `breaks`: pauses between phrases. A caption never
     spans either."""
     chunks: list[list[Word]] = []
-    for run in _runs(words, break_pause, sorted((cuts or []) + (breaks or []))):
+    for run in _runs(join_numbers(words), break_pause, sorted((cuts or []) + (breaks or []))):
         chunks += _balance(run, max_words, max_chars)
     return timed_groups(chunks, hold, total, highlight)
 

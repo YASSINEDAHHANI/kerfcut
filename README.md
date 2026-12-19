@@ -20,7 +20,7 @@ kerf run interview.mp4
 | Dead air | ✅ | ✅ |
 | **False starts and repeated takes** | ❌ | ✅ keeps the last clean take |
 | **Director / crew cues** ("cut", "again", "عاودها", "encore") | ❌ | ✅ |
-| Captions | some | ✅ word-timed, 7 looks, any Google font, RTL-aware |
+| Captions | some | ✅ word-timed, 12 looks, 13 animations, any Google font, RTL-aware |
 | Mixed-language speech (e.g. Arabic + French) | rarely | ✅ built for it |
 | Runs offline | some | ✅ fully local, or any API |
 | Coding agents | ❌ | ✅ skills for Claude Code, Copilot, Gemini, Antigravity, Codex, Cursor |
@@ -107,9 +107,9 @@ Prefer clicking? `kerf ui interview.mp4` opens a local editor in your browser:
 
 - **Takes**: every phrase with why it was kept or dropped. Click to hear it, tick to keep or drop it, and
   *Play as cut* plays the original while skipping what you dropped, so you hear the edit before rendering.
-- **Caption look**: pick a look, change any option (fonts, colours, sizes, position, animation...) and see it on
-  your own frame. *Save as my style* writes it to your config so `--style NAME` works on the command line too.
-- **Text**: fix any word in the finished captions and re-render; the timing stays.
+- **Caption look**: pick a look, change any option (several fonts or colours, sizes, position, animation...) and see it move
+  on your own video. *Save as my style* writes it to your config so `--style NAME` works on the command line too.
+- **Text**: fix any word, choose each caption's keyword, give single words their own colour or font; the timing stays.
 - **Export**: the cut, captions burned in, a transparent overlay for Premiere/Resolve/Final Cut, and the
   .srt/.ass/.edl files.
 
@@ -127,7 +127,8 @@ drives the same `kerf` commands, so it shares their caches: changing the look ne
 | `kerf clean VIDEO` | cuts silences and bad takes (`--plan-only` to preview, `--keep/--drop` to fix) |
 | `kerf captions VIDEO --burn` | captions a video as it is (`--srt FILE` to burn an edited .srt) |
 | `kerf run VIDEO` | clean + captions in one go |
-| `kerf preview VIDEO --styles glow,elegant,punchy,box` | one image comparing looks on your own footage |
+| `kerf preview VIDEO --styles glow,mix,box` | one image comparing looks on your own footage (`--styles all`; `--clip` for a moving preview of one) |
+| `kerf check VIDEO` | one small image with several moments of a finished video |
 | `kerf styles [NAME]` | lists the looks and every option, or one look's values |
 | `kerf fonts [add NAME \| list]` | installs fonts: any Google Fonts family, or a .ttf/.otf file |
 | `kerf skills [install \| list \| uninstall]` | agent skills for every project |
@@ -145,6 +146,11 @@ drives the same `kerf` commands, so it shares their caches: changing the look ne
 | `box` | white text on a dark box, keyword in the accent colour |
 | `clean` | plain bold subtitles with an outline |
 | `minimal` | small, soft-shadowed lines low in the frame, for documentary or 16:9 |
+| `spotlight` | bold uppercase, a rounded colour box glides to the spoken word |
+| `fill` | sing-along: the colour sweeps through each word as it is said |
+| `bouncy` | every word springs in, the keyword colour changes from caption to caption |
+| `mix` | the keyword's font and colour change from caption to caption |
+| `dreamy` | soft white words that drift into focus |
 
 See them on your own video before choosing: `kerf preview talk.mp4 --styles glow,elegant,punchy,box`.
 
@@ -160,8 +166,13 @@ kerf captions talk.mp4 --burn --font "Tajawal:800" --highlight-font "Aref Ruqaa"
 
 - **Fonts**: any [Google Fonts](https://fonts.google.com) family by name (downloaded once into `~/.kerf/fonts`) or a path to your own `.ttf`/`.otf`; `"Poppins:800"` picks the weight. Words in a script the font lacks (Arabic, Hebrew, Devanagari, CJK…) switch to a font made for it, sized to match.
 - **Colours**: `#rrggbb`, `#rrggbbaa` (last pair = opacity), `rgb()`/`rgba()`, or names (`yellow`, `lime`, `sky`, `pink`…). The keyword takes one colour or a 2-4 colour gradient.
+- **Several fonts or colours**: separate them with a bar and captions take turns: `--accent "yellow | #ff3366 | sky"`, `--highlight-font "Anton | Lobster"`. Works for every font option and for `color`, `accent` and `glow_color`.
 - **Layout**: `hero` (keyword big under the line), `inline`, `karaoke`; position `top | middle | lower | bottom` or 0-1; `--align`; vertical videos keep clear of the right-hand buttons (`--safe-area none` to centre).
-- **Text**: uppercase, words and characters per caption, keyword rule (`auto` = numbers, else the last strong word), animation (`pop | reveal | fade | none`), box, outline, shadow, glow, readability shade.
+- **Text**: uppercase, words and characters per caption, keyword rule (`auto` = numbers, else the last strong word), box, outline, shadow, glow, readability shade.
+
+### Animations that follow the language
+
+`--animation` picks how words arrive, in time with the voice: `pop`, `slide`, `wipe`, `bounce`, `zoom`, `rise`, `blur`, `flip`, `glitch`, `fill`, `reveal`, `fade` or `none`. Motion runs the way the caption is read: Arabic and Hebrew come in from the right, French and English from the left, caption by caption in a mixed video. A line that mixes both runs the way most of its words do. In the `karaoke` layout the same names animate the spoken word or bring in the whole line.
 
 A look you want again becomes a named style:
 
@@ -187,6 +198,7 @@ A caption never spans a cut in the picture or a pause between phrases, and it ne
 
 - `--script script.txt`: captions take the script's exact spelling, matched word by word to what was actually said; ad-libs stay as heard, unsaid lines are ignored.
 - Or fix the `.srt` by hand and burn it again without transcribing: `kerf captions talk_clean.mp4 --srt talk_clean.srt --burn`. Word timings are kept wherever a caption keeps its word count.
+- Style single words in the `.srt`: `<b>word</b>` makes it the keyword, `<font color="#ff3366" face="Anton">word</font>` gives it its own colour and font. The editor's Text tab does this with clicks.
 
 ### Into your editor
 
@@ -202,6 +214,16 @@ Arabic, Hebrew and other right-to-left scripts render in the right order, includ
 - **kerf-cutter** cleans recordings, then plans B-roll for voice-over or talking-head edits with exact cut points.
 
 Then just ask your agent: *"caption this video in yellow Bebas Neue"*, *"cut the bad takes out of take3.mp4"*.
+
+### Using few tokens
+
+kerf does the heavy work locally, so an agent only has to start it. To keep the cost down:
+
+- `kerf ui` needs no agent and no tokens at all.
+- Output is short when it goes to an agent or a pipe (kept phrases in full, the rest as ids); `--full` prints everything.
+- Previews are small by default (540 px), and `kerf check` puts several moments of the result in one small image.
+- The skills are short, and the B-roll manual is a separate file that is read only when B-roll is asked for.
+- The optional language-model take picker sends only phrases worth a decision and gets back a list of ids.
 
 ## Status
 

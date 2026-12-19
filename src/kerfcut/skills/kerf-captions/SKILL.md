@@ -1,125 +1,59 @@
 ---
 name: kerf-captions
-description: Add word-timed, styled captions to any video in any language - talking heads, reels, ads, interviews, voice-overs; Arabic or Darija, French, English, Spanish or mixed, right-to-left or left-to-right. Use when the user asks to caption or subtitle a video, highlight key words, pick a caption font, colour, style or position, make a transparent caption overlay for Premiere, Resolve or Final Cut, or export SRT/ASS. Runs locally with the kerf CLI (whisper.cpp or any speech API, FFmpeg and libass), no browser.
+description: Caption or subtitle a video in any language (Arabic/Darija, French, English, mixed, RTL) with animated, styled, word-timed captions, a transparent overlay for Premiere/Resolve/Final Cut, or SRT/ASS. Local `kerf` CLI.
 ---
 
 # Captions with kerf
 
-Burn styled, word-timed captions into a video, or export them as a transparent overlay or as SRT/ASS.
-Never modify source files: kerf writes next to the video, or into `-o FOLDER`.
+Never modify source files; kerf writes next to the video or into `-o FOLDER`.
 
-## 0. Check the setup (once per session)
+## Spend few tokens
 
-```bash
-kerf doctor
-```
+- One command does the job: `kerf run VIDEO [flags]` (raw take: cut, then caption) or
+  `kerf captions VIDEO --burn [flags]` (already edited). The transcript is cached: changing the look is quick.
+- Don't run `kerf doctor`, `kerf styles` or `--help` first, only if a command fails.
+- Never open `.ass`, `.words.json`, `plan.json` or `transcript.json`: long, and nothing you need is in them.
+- To look at the result use `kerf check VIDEO_captioned.mp4` once (one small image), not extracted frames.
+- If the user wants to try looks, fix many words or style single words: `kerf ui VIDEO` (browser editor, no
+  tokens at all). Offer it.
 
-- `kerf` not found: `pip install "git+https://github.com/YASSINEDAHHANI/kerfcut"`, then `kerf fonts`.
-- `PROBLEM ... model`: ask the user where their speech model is (a whisper.cpp GGML `.bin`; if they have none,
-  `ggml-large-v3-turbo-q5_0.bin` from https://huggingface.co/ggerganov/whisper.cpp suits any language) and
-  offer to save it as an alias in `~/.config/kerf/config.toml`, then use `--model <alias>`:
-  ```toml
-  [asr]
-  model = "turbo"
-  [asr.models]
-  turbo = "D:/models/ggml-large-v3-turbo-q5_0.bin"
-  ```
-  Speech APIs work too: `--asr groq` or `--asr openai`, with the key in the environment, never in a file.
+## Look
 
-## 1. Ask how the captions should look
+Ask once, in one short message: which look, font, colours, position? If they don't care, use the default and go.
 
-Ask once, in one short message, with the defaults in brackets. If the user says "you choose" or skips an
-item, use the default and keep going; don't block on it.
+Looks (`--style`): `glow` (default: white line, big glowing script keyword), `elegant` (gradient keyword, dark
+shade), `punchy` (uppercase, spoken word lights up), `karaoke`, `box`, `clean`, `minimal` (16:9), `spotlight`
+(colour box glides to the spoken word), `fill` (sing-along sweep), `bouncy`, `mix` (font and colour change every
+caption), `dreamy` (drifts into focus). Compare on their video: `kerf preview VIDEO --styles glow,mix,box`.
 
-1. **Style** [glow]. `kerf styles` lists them all:
-   - `glow`: small white line, the key word big below it in a glowing script font
-   - `elegant`: soft white line, gradient script keyword, dark readability shade
-   - `punchy`: bold uppercase, the spoken word lights up, numbers big
-   - `karaoke`, `box` (text on a dark box), `clean` (plain subtitles), `minimal` (small, for 16:9)
+- Font, keyword font: `--font "Poppins:800"`, `--highlight-font Lobster` (any Google Font or a .ttf path).
+  Arabic words: `--font-arabic Tajawal`, `--highlight-font-arabic Lalezar`.
+- Text, keyword colour: `--color white`, `--accent "#ff3366"`; gradient: `--accent "#fde68a,#b45309"`.
+- Several fonts or colours, captions take turns: `--accent "yellow | #ff3366 | sky"`.
+- `--animation` pop, slide, wipe, bounce, zoom, rise, blur, flip, glitch, fill, reveal, fade or none. Motion
+  follows the language by itself (Arabic from the right, French from the left).
+- Bigger `--size 90`; higher `--position middle` (top, lower, bottom, or 0-1); one word at a time `--max-words 1`.
+- `--box --box-color "#000000b3"`, `--no-glow`, `--uppercase`, darker background `--shade 0.5`.
+- For Premiere, Resolve, Final Cut: `--overlay mov` (with `run`, add `--no-burn` to skip the MP4).
 
-   Best: show them on the user's own footage. `kerf preview VIDEO --styles glow,elegant,punchy,box` writes
-   one comparison image; show it and let them pick.
-2. **Font**: any Google Fonts family by name ("Poppins", "Bebas Neue", "Tajawal") or a `.ttf`/`.otf` path;
-   add a weight with `:800`. The keyword has its own font (`--highlight-font`). Arabic words use
-   `--font-arabic` (default Cairo) whenever the main font has no Arabic letters.
-3. **Colours**: text [white]; keyword/accent [the style's], either one colour or 2-4 colours for a
-   top-to-bottom gradient (`"#7dd3fc,#0ea5e9,#0284c7"`); outline; box. Hex, `#rrggbbaa` (the last pair is
-   opacity), `rgb()`/`rgba()`, or names (yellow, lime, sky, pink...).
-4. **Position** [lower]: top, middle, lower, bottom, or a number from 0 to 1. On vertical video the column
-   stays clear of the right-hand buttons; `--safe-area none` centres it.
-5. **Text**: uppercase [no]; words per caption [the style's]; keyword rule [auto = numbers, else the last
-   strong word | last | numbers | none]; animation [pop | reveal | fade | none]. Captions always end at a
-   cut and at a pause between phrases, so they never mix two takes or two sentences.
-6. **Readability shade** [the style's]: a dark gradient behind the captions, 0 to 1.
-7. **Output** [burned-in MP4]: add a transparent overlay (`--overlay mov` for Premiere, Resolve or Final Cut;
-   `--overlay webm` for web tools), or ship only the SRT/ASS.
+Rarer options: `kerf styles`. A look to keep: `[styles.brand]` with `base = "glow"` and the same option names
+(with underscores) in `~/.config/kerf/config.toml`, then `--style brand`.
 
-## 2. Speech model and language
+## Speech
 
-| what is spoken | flags |
-|---|---|
-| one language | `--language fr` / `en` / `es` / `ar` ... with a multilingual model (large-v3-turbo) |
-| several languages mixed (e.g. Darija + French) | `--language auto` with a multilingual model |
-| a dialect with its own fine-tuned model (e.g. Moroccan Darija) | that model with its base language (`--language ar`) |
+`--language fr` (en, ar...) for one language, `--language auto` for mixed speech, `--model ALIAS` for a dialect
+model (aliases are in `~/.config/kerf/config.toml`). `--prompt "names, brands"` helps spelling; `--script FILE`
+gives the captions the script's exact spelling.
 
-- `--prompt "Brand, product, people's names"` helps spelling.
-- `--script script.txt`: if the user has the script, captions take its exact spelling, matched word by word
-  to what was actually said (lines that were cut or skipped are ignored).
+Fix words: edit only the wrong lines in `NAME.srt`, then `kerf captions NAME.mp4 --srt NAME.srt --burn` (no
+transcription). There, `<b>word</b>` picks the keyword and `<font color="#ff3366" face="Anton">word</font>`
+restyles a word.
 
-## 3. Preview, then render
+## Setup problems
 
-```bash
-kerf preview VIDEO --at 12 [style flags]   # one still with the real words spoken around 12 s
-kerf captions VIDEO --burn [style flags]    # the video is already edited: caption it as it is
-kerf run VIDEO [style flags]                # a raw take: cut silences and retakes, then caption the cut
-```
+- `kerf` missing: `pip install "git+https://github.com/YASSINEDAHHANI/kerfcut"`, then `kerf fonts`.
+- No speech model: ask for a whisper.cpp GGML file (or get `ggml-large-v3-turbo-q5_0.bin` from
+  https://huggingface.co/ggerganov/whisper.cpp) and save it in the config: `[asr] model = "turbo"`,
+  `[asr.models] turbo = "path"`. Or `--asr groq` / `--asr openai` with the key in the environment, never in a file.
 
-Style flags: `--style NAME`, and every option that `kerf styles` lists is a flag of its own, written with
-dashes: `--font --weight --size --color --accent --highlight-font --highlight-size --number-font --outline
---outline-color --shadow --blur --glow/--no-glow --glow-size --box/--no-box --box-color --box-padding --shade
---position --align --safe-area --uppercase/--no-uppercase --animation --max-words --max-chars --layout ...`,
-plus `--overlay mov|webm`. `kerf styles NAME` prints every value a style ends up with.
-
-Turn the user's own words into flags: "bigger" -> `--size` (+15-25%); "keyword in yellow" -> `--accent yellow`;
-"move it up" -> `--position middle` or a number; "no glow" -> `--no-glow`; "white box" -> `--style box
---box-color "#ffffffe6" --color black --accent "#e11d48"`; "one word at a time" -> `--max-words 1`; "gold
-gradient" -> `--accent "#fde68a,#f59e0b,#b45309"`.
-
-Outputs: `NAME_captioned.mp4`, `NAME.ass`, `NAME.srt`, `NAME.words.json` (word timings),
-`NAME_captions.mov` or `.webm` (overlay).
-
-## 4. Check before handing over
-
-- Look at 3-4 frames of the result (`ffmpeg -ss T -i NAME_captioned.mp4 -frames:v 1 frame.png`): text
-  readable, inside the frame, keyword visible, not over the face.
-- Wrong words and no script: edit `NAME.srt` (or ask the user to) and burn it again without transcribing:
-  `kerf captions NAME.mp4 --srt NAME.srt --burn`.
-- Tell the user the style and flags you used, so they can ask for changes in their own words.
-
-## If the user would rather click
-
-`kerf ui VIDEO` opens a local editor in the browser: pick a look, tweak any option with a live preview on
-their own frame, fix caption words, and export. Suggest it when they want to try many looks themselves or fix
-words by hand; it uses the same config, styles and caches as the commands.
-
-## Reusable looks
-
-A look the user wants again becomes a named style:
-
-```toml
-# ./kerf.toml (this project) or ~/.config/kerf/config.toml (every project)
-[styles.brand]
-base = "glow"
-font = "Poppins:800"
-accent = "#ff3366"
-uppercase = true
-
-[captions]
-style = "brand"
-```
-
-## Rules
-
-- Captions only: don't cut or re-edit the video unless asked (that is the kerf-cutter skill).
-- Never modify source files. API keys live in environment variables only.
-- Fonts download from Google Fonts into `~/.kerf/fonts` on first use; a font file path is copied there.
+Finish with the output path and the flags you used, in two lines.

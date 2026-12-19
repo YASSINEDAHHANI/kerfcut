@@ -31,8 +31,9 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from .. import __version__, config, media
 from ..captions.srt import _t as srt_time
-from ..captions.srt import read_srt
-from ..captions.style import OPTIONS, PRESETS, Style, option_specs
+from ..captions.srt import cues as srt_cues
+from ..captions.srt import mark, read_marks
+from ..captions.style import OPTIONS, PRESETS, ROTATING, Style, option_specs, parse_color
 from ..captions.style import resolve as resolve_style
 from ..models import Decision, Island, Word
 from ..pipeline import takes
@@ -71,19 +72,6 @@ GROUPS = {  # how the caption options are grouped in the page
 COLOR_KEYS = {"color", "outline_color", "shadow_color", "box_color", "glow_color", "accent"}
 FONT_KEYS = {"font", "highlight_font", "number_font", "font_arabic", "highlight_font_arabic"}
 STYLE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,30}$")
-
-
-def _ids(ids) -> str:
-    """[1,2,3,7] -> '1-3,7'"""
-    nums = sorted({int(i) for i in ids})
-    parts, n = [], 0
-    while n < len(nums):
-        m = n
-        while m + 1 < len(nums) and nums[m + 1] == nums[m] + 1:
-            m += 1
-        parts.append(str(nums[n]) if m == n else f"{nums[n]}-{nums[m]}")
-        n = m + 1
-    return ",".join(parts)
 
 
 def _toml_value(v) -> str:
@@ -249,7 +237,7 @@ class App:
                     "yours": True} for n, v in user.items() if n not in PRESETS]
         group_of = {k: g for g, keys in GROUPS.items() for k in keys}
         options = [{"key": k, "kind": kind, "choices": list(ch) if ch else None, "help": text,
-                    "group": group_of.get(k, "More"), "color": k in COLOR_KEYS, "font": k in FONT_KEYS}
+                    "group": group_of.get(k, "More"), "color": k in COLOR_KEYS, "font": k in FONT_KEYS, "many": k in ROTATING}
                    for k, kind, ch, text in option_specs()]
         installed = sorted({f.name for f in fonts.faces([fonts.FONTS_DIR] + fonts.user_dirs(cfg))})
         aliases = {k: str(v) for k, v in (cfg["asr"].get("models") or {}).items()}
@@ -324,12 +312,36 @@ class App:
             "outputs": outs,
         }
 
-    def cues(self) -> list[dict]:
+    def cues(self) -> dict:
+        """The finished captions, with the words restyled by hand if the last render came from the Text tab."""
         s = self.need_session()
-        p = s.sib(".srt")
-        if not p.is_file():
-            return []
-        return [{"start": a, "end": b, "text": t} for a, b, t in read_srt(p.read_text(encoding="utf-8-sig"))]
+
+        def load(p: Path) -> list[dict]:
+            if not p.is_file():
+                return []
+            out = []
+            for a, b, body in srt_cues(p.read_text(encoding="utf-8-sig")):
+                toks, keys, looks = read_marks(body)
+                if toks:
+                    out.append({"start": a, "end": b, "text": " ".join(toks), "keys": keys, "looks": looks})
+            return out
+
+        current, edited = load(s.sib(".srt")), load(s.sib("_edited.srt"))
+        # the edited file only counts while it describes the captions on disk
+        mine = bool(edited) and [c["text"] for c in edited] == [c["text"] for c in current]
+        return {"cues": edited if mine else current, "edited": mine}
+
+    @staticmethod
+    def _cue_line(c: dict) -> str:
+        words = str(c.get("text") or "").replace("<", "").replace(">", "").split()
+        looks = {}
+        for i, look in (c.get("looks") or {}).items():
+            own = {k: str(v).strip() for k, v in look.items() if k in ("color", "font") and str(v or "").strip()}
+            if "color" in own:
+                parse_color(own["color"])
+            if own and int(i) < len(words):
+                looks[int(i)] = own
+        return mark(words, [int(k) for k in c.get("keys") or []], looks)
 
     def ls(self, d: str) -> dict:
         if not d:
@@ -409,9 +421,9 @@ class App:
         ids = {i.id for i in islands}
         out = ["--llm=none"]  # the page's choices are final: no model call on render
         if keep_set & ids:
-            out.append(f"--keep={_ids(keep_set & ids)}")
+            out.append(f"--keep={takes.format_ids(keep_set & ids)}")
         if ids - keep_set:
-            out.append(f"--drop={_ids(ids - keep_set)}")
+            out.append(f"--drop={takes.format_ids(ids - keep_set)}")
         return out
 
     def start(self, body: dict) -> dict:
@@ -451,6 +463,7 @@ class App:
                 if not body.get("burn", True):
                     argv.append("--no-burn")
                 label = "Rendering the cut and captions"
+                done = lambda: s.sib("_edited.srt").unlink(missing_ok=True)  # noqa: E731 - captions start afresh
             elif kind == "retext":
                 clean = s.clean_video()
                 if not clean:
@@ -461,7 +474,7 @@ class App:
                 edited = s.sib("_edited.srt")
                 edited.write_text("\n".join(
                     f"{n}\n{srt_time(float(c['start']))} --> {srt_time(float(c['end']))}\n"
-                    f"{' '.join(str(c['text']).split())}\n" for n, c in enumerate(cues, 1)
+                    f"{self._cue_line(c)}\n" for n, c in enumerate(cues, 1)
                     if str(c.get("text", "")).strip()), encoding="utf-8")
                 argv = ["captions", str(clean), *out, f"--srt={edited}", *self._style_args(body.get("style")), *ov]
                 if body.get("burn", True) and clean.suffix == ".mp4":
@@ -495,13 +508,16 @@ class App:
         argv = ["preview", str(target), "-o", str(folder), f"--at={at:.2f}", *style_args]
         if words:
             argv.append(f"--text={' '.join(words[:12])}")
+        clip = bool(body.get("clip"))
+        if clip:
+            argv.append("--clip")
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         proc = subprocess.run(self.kerf(*argv), capture_output=True, env=env, timeout=180)
-        png = folder / f"{target.stem}_preview.png"
+        png = folder / f"{target.stem}_preview.{'mp4' if clip else 'png'}"
         if proc.returncode or not png.is_file():
             err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
             raise ValueError(err[-1] if err else "preview failed")
-        return {"url": self.media_url(png), "text": " ".join(words[:12])}
+        return {"url": self.media_url(png), "clip": clip, "text": " ".join(words[:12])}
 
     def save_style(self, body: dict) -> dict:
         name = str(body.get("name") or "").strip()
@@ -690,7 +706,7 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "style":
                 self._run(lambda: app.style_values(q.get("name", "glow")))
             elif route == "cues":
-                self._run(lambda: {"cues": app.cues()})
+                self._run(app.cues)
             elif route == "ls":
                 self._run(lambda: app.ls(q.get("dir", "")))
             elif route == "job":
@@ -732,6 +748,10 @@ class Handler(BaseHTTPRequestHandler):
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = os.name != "nt"  # on Windows it would let two servers share a port
+
+    def handle_error(self, request, client_address) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # a closed tab is not an error
+            super().handle_error(request, client_address)
 
 
 def make_server(app: App, port: int) -> tuple[ThreadingHTTPServer, int]:

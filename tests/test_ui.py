@@ -10,13 +10,13 @@ import pytest
 from kerfcut import config
 from kerfcut.models import Decision
 from kerfcut.pipeline import takes
-from kerfcut.ui.server import App, _ids, _same_path, _toml_value, make_server
+from kerfcut.ui.server import App, _same_path, _toml_value, make_server
 
 
 def test_id_ranges():
-    assert _ids([1, 2, 3, 7, 9, 10]) == "1-3,7,9-10"
-    assert takes.parse_ids(_ids([0, 4, 5, 6, 12])) == {0, 4, 5, 6, 12}
-    assert _ids([]) == ""
+    assert takes.format_ids([1, 2, 3, 7, 9, 10]) == "1-3,7,9-10"
+    assert takes.parse_ids(takes.format_ids([0, 4, 5, 6, 12])) == {0, 4, 5, 6, 12}
+    assert takes.format_ids([]) == ""
 
 
 def test_toml_values_round_trip(tmp_path):
@@ -69,6 +69,15 @@ def test_save_style_appends_a_valid_table(app):
         app.save_style({"name": "glow", "base": "glow", "options": {}})
     with pytest.raises(ValueError):
         app.save_style({"name": "bad name!", "base": "glow", "options": {}})
+
+
+def test_cue_lines_carry_hand_made_looks(app):
+    from kerfcut.captions.srt import read_marks
+    line = app._cue_line({"text": " une vraie <b>séance ", "keys": [2], "looks": {
+        "1": {"color": "#FF3366", "font": "Anton"}, "9": {"color": "red"}}})
+    assert read_marks(line) == (["une", "vraie", "bséance"], [2], {1: {"color": "#FF3366", "font": "Anton"}})
+    with pytest.raises(ValueError, match="colour"):
+        app._cue_line({"text": "a", "looks": {"0": {"color": "nope"}}})
 
 
 def test_config_view(app):

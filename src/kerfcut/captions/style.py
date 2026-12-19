@@ -8,7 +8,7 @@ and scale with the video; fonts are any Google Fonts family or a .ttf/.otf path.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 
 # ---------------------------------------------------------------- colours
 
@@ -89,7 +89,22 @@ def gradient_at(stops: list[str], t: float) -> str:
     return mix(stops[i], stops[i + 1], t - i)
 
 
+def readable_on(value: str) -> str:
+    """Black or white, whichever reads better on this colour."""
+    r, g, b, _ = parse_color(value)
+    return "#111111" if 0.299 * r + 0.587 * g + 0.114 * b > 140 else "#FFFFFF"
+
+
+def alternatives(value) -> list[str]:
+    """'yellow | #ff3366 | sky' -> the values that captions take in turn."""
+    return [p.strip() for p in str(value).split("|") if p.strip()] or [""]
+
+
 # ---------------------------------------------------------------- the style itself
+
+# options that accept several values separated by '|': caption 1 takes the first, caption 2 the second...
+ROTATING = ("font", "highlight_font", "number_font", "font_arabic", "highlight_font_arabic", "color", "accent",
+            "glow_color")
 
 @dataclass
 class Style:
@@ -131,9 +146,14 @@ class Style:
     font_arabic: str = "Cairo"
     highlight_font_arabic: str = "Aref Ruqaa:700"
 
+    def variant(self, n: int) -> Style:
+        """The style for the n-th caption: each rotating option takes its n-th value."""
+        turn = {k: alternatives(getattr(self, k)) for k in ROTATING if "|" in str(getattr(self, k))}
+        return replace(self, **{k: v[n % len(v)] for k, v in turn.items()}) if turn else self
+
     @property
     def accent_stops(self) -> list[str]:
-        return parse_colors(self.accent)
+        return parse_colors(alternatives(self.accent)[0])
 
     @property
     def glow_rgb(self) -> str:
@@ -143,28 +163,32 @@ class Style:
     def font_specs(self) -> dict[str, tuple[str, int]]:
         """role -> (font, weight) for the FontBook; *_arabic are used when a word is Arabic and the role's
         font has no Arabic letters."""
+        s = self.variant(0)
         return {
-            "line": (self.font, self.weight), "line_arabic": (self.font_arabic, self.weight),
-            "hero": (self.highlight_font, self.highlight_weight),
-            "hero_arabic": (self.highlight_font_arabic, 700),
-            "number": (self.number_font or self.font, self.number_weight),
-            "number_arabic": (self.font_arabic, self.number_weight),
+            "line": (s.font, s.weight), "line_arabic": (s.font_arabic, s.weight),
+            "hero": (s.highlight_font, s.highlight_weight),
+            "hero_arabic": (s.highlight_font_arabic, 700),
+            "number": (s.number_font or s.font, s.number_weight),
+            "number_arabic": (s.font_arabic, s.number_weight),
         }
 
 
 OPTIONS: dict[str, str] = {
-    "layout": "hero (line + big keyword below) | inline (one block, keyword coloured) | karaoke (spoken word lights up)",
-    "font": "caption font: any Google Fonts family or a .ttf/.otf path; 'Poppins:800' sets the weight too",
+    "layout": "hero (line + big keyword below) | inline (one block, keyword coloured) | karaoke (spoken word lights up) | "
+              "spotlight (a rounded box glides to the spoken word)",
+    "font": "caption font: any Google Fonts family or a .ttf/.otf path; 'Poppins:800' sets the weight too; "
+            "'Anton | Lobster' rotates fonts from caption to caption",
     "weight": "font weight, 100-900",
     "size": "text size in px (1080 px frame)",
-    "color": "text colour",
+    "color": "text colour; 'white | yellow' rotates from caption to caption",
     "uppercase": "true/false",
     "highlight": "which word is the keyword: auto (numbers, else the last strong word) | last | numbers | none",
     "highlight_font": "keyword font (hero layout)",
     "highlight_weight": "keyword font weight",
     "highlight_size": "keyword size in px",
     "highlight_size_arabic": "keyword size when the keyword is Arabic",
-    "accent": "keyword colour, or 2-4 colours for a top-to-bottom gradient: '#7dd3fc,#0ea5e9,#0284c7'",
+    "accent": "keyword colour, or 2-4 colours for a top-to-bottom gradient: '#7dd3fc,#0ea5e9,#0284c7'; "
+              "'yellow | #ff3366 | sky' rotates colours from caption to caption",
     "number_font": "font for numbers and prices (default: font)",
     "number_weight": "weight for numbers",
     "number_size": "size for numbers in px",
@@ -183,8 +207,11 @@ OPTIONS: dict[str, str] = {
     "position": "top | middle | lower | bottom, or 0-1 (where the bottom of the captions sits)",
     "align": "center | left | right",
     "safe_area": "tiktok (clears the right-hand buttons on vertical video) | none",
-    "animation": "pop (words appear as spoken, the hero keyword pops in, the karaoke word turns bold) | "
-                 "reveal (words appear as spoken) | fade (each caption fades in and out) | none",
+    "animation": "how words arrive as they are spoken; movement follows the reading direction (Arabic and Hebrew "
+                 "from the right, French and English from the left): pop (words glide in, the keyword pops) | "
+                 "slide | wipe (uncovered by a sweep) | bounce | zoom (slams in) | rise (from below) | blur (comes "
+                 "into focus) | flip | glitch (colour split) | fill (colour sweeps through each word, sing-along "
+                 "style) | reveal (quiet fade per word) | fade (whole caption) | none",
     "max_words": "words per caption",
     "max_chars": "characters per caption",
     "break_pause": "a pause this long (s) starts a new caption",
@@ -197,9 +224,10 @@ _FLOAT = {"size", "highlight_size", "highlight_size_arabic", "number_size", "out
 _BOOL = {"uppercase", "glow", "box"}
 _COLOR = {"color", "outline_color", "shadow_color", "box_color"}
 _CHOICES = {
-    "layout": ("hero", "inline", "karaoke"), "highlight": ("auto", "last", "numbers", "none"),
+    "layout": ("hero", "inline", "karaoke", "spotlight"), "highlight": ("auto", "last", "numbers", "none"),
     "align": ("center", "left", "right"), "safe_area": ("tiktok", "none"),
-    "animation": ("pop", "reveal", "fade", "none"),
+    "animation": ("pop", "slide", "wipe", "bounce", "zoom", "rise", "blur", "flip", "glitch", "fill", "reveal",
+                  "fade", "none"),
 }
 POSITIONS = ("top", "middle", "lower", "bottom")
 NON_STYLE_KEYS = {"style", "width", "height", "fonts_dir"}  # other [captions] keys
@@ -236,6 +264,26 @@ PRESETS: dict[str, tuple[str, dict]] = {
         "outline_color": "#00000080", "shadow": 2, "shadow_color": "#000000A0", "blur": 3, "glow": False,
         "animation": "fade",
         "max_words": 7, "max_chars": 42, "position": "bottom", "safe_area": "none"}),
+    "spotlight": ("bold uppercase, a rounded colour box glides to the spoken word", {
+        "layout": "spotlight", "weight": 800, "size": 72, "uppercase": True, "highlight": "none",
+        "accent": "#7C3AED", "box_padding": 10, "outline": 5, "outline_color": "#000000", "shadow": 2, "shadow_color": "#000000B3",
+        "glow": False, "max_words": 4, "max_chars": 20}),
+    "fill": ("sing-along: the colour sweeps through each word as it is said", {
+        "layout": "karaoke", "weight": 800, "size": 72, "highlight": "none", "accent": "#22D3EE", "outline": 5,
+        "outline_color": "#000000", "shadow": 2, "shadow_color": "#000000B3", "glow": False, "animation": "fill"}),
+    "bouncy": ("every word springs in, the keyword changes colour from caption to caption", {
+        "layout": "inline", "weight": 800, "size": 80, "uppercase": True, "outline": 6, "outline_color": "#000000",
+        "shadow": 3, "shadow_color": "#000000B3", "glow": False, "animation": "bounce", "max_words": 3,
+        "max_chars": 18, "accent": "#FFD60A | #FF2D78 | #22D3EE | #34C759"}),
+    "mix": ("keyword font and colour change from caption to caption", {
+        "size": 64, "animation": "zoom", "glow": False, "outline": 4, "outline_color": "#000000A0",
+        "highlight_font": "Anton | Lobster | Permanent Marker | Playfair Display:800",
+        "highlight_font_arabic": "Lalezar:400 | Aref Ruqaa:700 | Rakkas:400 | Cairo:800", "highlight_size": 135,
+        "highlight_size_arabic": 140, "accent": "#FFD60A | #FF5A5F | #7DD3FC,#0EA5E9 | #C6F432"}),
+    "dreamy": ("soft white words that drift into focus", {
+        "layout": "inline", "font": "Poppins", "weight": 600, "size": 62, "outline": 2, "outline_color": "#00000060",
+        "shadow": 2, "shadow_color": "#00000080", "blur": 2, "accent": "#FDE68A", "glow": True, "glow_size": 12,
+        "animation": "blur", "max_words": 5, "max_chars": 28}),
 }
 
 
@@ -256,15 +304,15 @@ def _coerce(key: str, value):
         if v in ("0", "false", "no", "off"):
             return False
         raise ValueError(f"{key}: expected true or false, got '{value}'")
-    if key in _COLOR:
-        parse_color(value)
-        return str(value)
-    if key == "glow_color":
-        if value:
-            parse_color(value)
-        return str(value or "")
     if key == "accent":
-        parse_colors(value)
+        for v in alternatives(value):
+            parse_colors(v)
+        return str(value)
+    if key in _COLOR or key == "glow_color":
+        if key == "glow_color" and not value:
+            return ""
+        for v in alternatives(value) if key in ROTATING else [str(value)]:
+            parse_color(v)
         return str(value)
     if key in _CHOICES:
         v = str(value).strip().lower()
